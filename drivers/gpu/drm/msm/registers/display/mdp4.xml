@@ -123,6 +123,8 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
 		<bitfield name="DSI_VIDEO" pos="6" type="boolean"/>
 		<bitfield name="DSI_CMD" pos="7" type="boolean"/>
 	</reg32>
+	<reg32 offset="0x000a0" name="DSI_STREAM_SEL"/>  <!-- command mode: dma_p = 0, dma_s = 1 -->
+	<reg32 offset="0x000a4" name="DSI_TRIGGER_SEL"/>
 	<reg32 offset="0x0003c" name="RESET_STATUS"/>  <!-- only mdp4 >v2.1 -->
 	<reg32 offset="0x0004c" name="READ_CNFG"/>  <!-- something about # of pending requests.. -->
 	<reg32 offset="0x00050" name="INTR_ENABLE" type="MDP4_IRQ"/>

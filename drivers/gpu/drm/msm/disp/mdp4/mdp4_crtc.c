@@ -19,6 +19,7 @@ struct mdp4_crtc {
 	char name[8];
 	int ovlp;
 	enum mdp4_dma dma;
+	bool cmd_mode;
 	bool enabled;
 
 	/* which mixer/encoder we route output to: */
@@ -341,6 +342,10 @@ static void mdp4_crtc_atomic_flush(struct drm_crtc *crtc,
 	blend_setup(crtc);
 	crtc_flush(crtc);
 	request_pending(crtc, PENDING_FLIP);
+
+	/* Command mode panels only get a frame when the overlay processor runs. */
+	if (mdp4_crtc->cmd_mode)
+		mdp4_write(get_kms(crtc), REG_MDP4_OVLP0_KICK, 0);
 }
 
 #define CURSOR_WIDTH 64
@@ -567,6 +572,8 @@ void mdp4_crtc_set_intf(struct drm_crtc *crtc, enum mdp4_intf intf, int mixer)
 	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
 	struct mdp4_kms *mdp4_kms = get_kms(crtc);
 	uint32_t intf_sel;
+
+	mdp4_crtc->cmd_mode = intf == INTF_DSI_CMD;
 
 	intf_sel = mdp4_read(mdp4_kms, REG_MDP4_DISP_INTF_SEL);
 

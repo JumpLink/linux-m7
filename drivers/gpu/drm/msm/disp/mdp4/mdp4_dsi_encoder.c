@@ -127,7 +127,17 @@ static void mdp4_dsi_encoder_enable(struct drm_encoder *encoder)
 
 	mdp4_crtc_set_intf(encoder->crtc, intf, 0);
 
-	mdp4_write(mdp4_kms, REG_MDP4_DSI_ENABLE, 1);
+	if (intf == INTF_DSI_CMD) {
+		/*
+		 * Command mode has no timing generator: stream 1 carries dma_p
+		 * to the panel and the overlay processor is kicked per frame
+		 * from the CRTC. Downstream mdp4_dsi_cmd_on() does the same.
+		 */
+		mdp4_write(mdp4_kms, REG_MDP4_DSI_STREAM_SEL, 0x10);
+		mdp4_write(mdp4_kms, REG_MDP4_DSI_TRIGGER_SEL, 0);
+	} else {
+		mdp4_write(mdp4_kms, REG_MDP4_DSI_ENABLE, 1);
+	}
 
 	mdp4_dsi_encoder->enabled = true;
 }

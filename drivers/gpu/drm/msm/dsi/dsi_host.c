@@ -2529,11 +2529,10 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
 	pr_emerg("M7_DSI_HOST_VREG_DONE\n");
 
 	pr_emerg("M7_DSI_HOST_PM_BEGIN\n");
-	ret = pm_runtime_get_sync(&msm_host->pdev->dev);
+	ret = pm_runtime_resume_and_get(&msm_host->pdev->dev);
 	if (ret) {
 		pr_emerg("M7_DSI_HOST_PM_FAIL %d\n", ret);
 		pr_err("%s: failed to resume DSI host: %d\n", __func__, ret);
-		pm_runtime_put_noidle(&msm_host->pdev->dev);
 		goto fail_disable_reg;
 	}
 	pr_emerg("M7_DSI_HOST_PM_DONE\n");

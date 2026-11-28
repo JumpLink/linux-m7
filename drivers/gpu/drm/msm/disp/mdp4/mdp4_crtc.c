@@ -57,6 +57,7 @@ struct mdp4_crtc {
 
 	struct mdp_irq vblank;
 	struct mdp_irq err;
+	struct mdp_irq overlay_done;
 };
 #define to_mdp4_crtc(x) container_of(x, struct mdp4_crtc, base)
 
@@ -343,9 +344,14 @@ static void mdp4_crtc_atomic_flush(struct drm_crtc *crtc,
 	crtc_flush(crtc);
 	request_pending(crtc, PENDING_FLIP);
 
-	/* Command mode panels only get a frame when the overlay processor runs. */
-	if (mdp4_crtc->cmd_mode)
+	/*
+	 * Command mode panels only get a frame when the overlay processor runs
+	 * and its result is then pushed through the DMA engine.
+	 */
+	if (mdp4_crtc->cmd_mode) {
+		mdp_irq_register(&get_kms(crtc)->base, &mdp4_crtc->overlay_done);
 		mdp4_write(get_kms(crtc), REG_MDP4_OVLP0_KICK, 0);
+	}
 }
 
 #define CURSOR_WIDTH 64
@@ -519,6 +525,15 @@ static void mdp4_crtc_vblank_irq(struct mdp_irq *irq, uint32_t irqstatus)
 	}
 }
 
+static void mdp4_crtc_overlay_done_irq(struct mdp_irq *irq, uint32_t irqstatus)
+{
+	struct mdp4_crtc *mdp4_crtc = container_of(irq, struct mdp4_crtc, overlay_done);
+	struct drm_crtc *crtc = &mdp4_crtc->base;
+
+	mdp_irq_unregister(&get_kms(crtc)->base, &mdp4_crtc->overlay_done);
+	mdp4_write(get_kms(crtc), REG_MDP4_DMA_P_KICK, 0);
+}
+
 static void mdp4_crtc_err_irq(struct mdp_irq *irq, uint32_t irqstatus)
 {
 	struct mdp4_crtc *mdp4_crtc = container_of(irq, struct mdp4_crtc, err);
@@ -654,6 +669,9 @@ struct drm_crtc *mdp4_crtc_init(struct drm_device *dev,
 
 	mdp4_crtc->err.irqmask = dma2err(mdp4_crtc->dma);
 	mdp4_crtc->err.irq = mdp4_crtc_err_irq;
+
+	mdp4_crtc->overlay_done.irqmask = MDP4_IRQ_OVERLAY0_DONE;
+	mdp4_crtc->overlay_done.irq = mdp4_crtc_overlay_done_irq;
 
 	snprintf(mdp4_crtc->name, sizeof(mdp4_crtc->name), "%s:%d",
 			dma_names[dma_id], ovlp_id);

@@ -15,6 +15,15 @@ class Mdp4CommandModeTest(unittest.TestCase):
         self.assertIn("if (mdp4_crtc->cmd_mode)", body)
         self.assertIn("REG_MDP4_OVLP0_KICK", body)
 
+    def test_finished_overlay_kicks_the_dma_engine(self):
+        self.assertIn("overlay_done.irqmask = MDP4_IRQ_OVERLAY0_DONE", CRTC)
+        body = CRTC[CRTC.index("mdp4_crtc_overlay_done_irq("):]
+        body = body[:body.index("}")]
+        self.assertIn("REG_MDP4_DMA_P_KICK", body)
+        flush = CRTC[CRTC.index("mdp4_crtc_atomic_flush("):]
+        flush = flush[:flush.index("#define CURSOR_WIDTH")]
+        self.assertLess(flush.index("&mdp4_crtc->overlay_done"), flush.index("REG_MDP4_OVLP0_KICK"))
+
     def test_the_interface_choice_reaches_the_crtc(self):
         self.assertIn("mdp4_crtc->cmd_mode = intf == INTF_DSI_CMD", CRTC)
 

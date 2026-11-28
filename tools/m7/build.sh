@@ -140,8 +140,12 @@ if (( ramdisk_addr < kernel_end + 0x100000 )); then
 	echo "ramdisk at $ramdisk_offset overlaps the kernel; raise M7_RAMDISK_OFFSET" >&2
 	exit 1
 fi
+# 1 = recovery magic, reboot = normal restart: a crashed test kernel then comes
+# back as the flashed image instead of stopping in download mode.
 if [ "${M7_EARLY_REBOOT_MODE:-0}" = 1 ]; then
 	python3 "$root/tools/m7/patch_zimage_early_reboot.py" "$kernel"
+elif [ "${M7_EARLY_REBOOT_MODE:-0}" = reboot ]; then
+	python3 "$root/tools/m7/patch_zimage_early_reboot.py" --magic reboot "$kernel"
 else
 	python3 "$root/tools/m7/patch_zimage_early_reboot.py" --forbid-patched "$kernel"
 fi

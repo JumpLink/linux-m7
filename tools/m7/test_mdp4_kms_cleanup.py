@@ -142,8 +142,7 @@ class M7DsiStartupTraceTest(unittest.TestCase):
     def test_host_power_on_checks_pm_runtime_resume(self):
         power_on = function_body(self.host, r"int msm_dsi_host_power_on")
 
-        self.assertIn("ret = pm_runtime_get_sync(&msm_host->pdev->dev);", power_on)
-        self.assertIn("pm_runtime_put_noidle(&msm_host->pdev->dev);", power_on)
+        self.assertIn("ret = pm_runtime_resume_and_get(&msm_host->pdev->dev);", power_on)
         self.assertIn('pr_emerg("M7_DSI_HOST_PM_BEGIN\\n");', power_on)
         self.assertIn('pr_emerg("M7_DSI_HOST_PM_DONE\\n");', power_on)
         self.assertIn('pr_emerg("M7_DSI_HOST_LINK_CLK_BEGIN\\n");', power_on)

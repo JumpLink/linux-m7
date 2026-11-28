@@ -78,6 +78,17 @@
 	};
 
 	soc {
+		/*
+		 * PS_HOLD lives inside the TLMM block. Mainline has no restart
+		 * handler for APQ8064, so `reboot` fell back to a soft reset that
+		 * ended in Qualcomm download mode instead of HBOOT. A syscon maps
+		 * the register without claiming the pinctrl range.
+		 */
+		ps_hold: syscon@800820 {
+			compatible = "syscon";
+			reg = <0x800820 0x4>;
+		};
+
 		sram@2a03f000 {
 			compatible = "qcom,apq8064-imem", "syscon", "simple-mfd";
 			reg = <0x2a03f000 0x1000>;
@@ -91,6 +102,15 @@
 				mode-recovery = <0x77665502>;
 			};
 		};
+	};
+};
+
+&{/} {
+	restart {
+		compatible = "syscon-reboot";
+		regmap = <&ps_hold>;
+		offset = <0x0>;
+		value = <0x0>;
 	};
 };
 

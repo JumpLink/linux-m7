@@ -203,7 +203,7 @@ dsi_get_config(struct msm_dsi_host *msm_host)
 {
 	const struct msm_dsi_cfg_handler *cfg_hnd = NULL;
 	struct device *dev = &msm_host->pdev->dev;
-	struct clk *ahb_clk;
+	struct clk *ahb_clk, *bus_clk, *core_mmss_clk;
 	int ret;
 	u32 major = 0, minor = 0;
 
@@ -222,9 +222,26 @@ dsi_get_config(struct msm_dsi_host *msm_host)
 		goto runtime_put;
 	}
 
+	/*
+	 * DSI v2 registers sit behind the slave and AMP AHB clocks as well;
+	 * downstream mipi_dsi_ahb_ctrl() enables all three before any access.
+	 */
+	bus_clk = msm_clk_get(msm_host->pdev, "bus");
+	if (IS_ERR(bus_clk))
+		bus_clk = NULL;
+	core_mmss_clk = msm_clk_get(msm_host->pdev, "core_mmss");
+	if (IS_ERR(core_mmss_clk))
+		core_mmss_clk = NULL;
+	if (clk_prepare_enable(bus_clk))
+		bus_clk = NULL;
+	if (clk_prepare_enable(core_mmss_clk))
+		core_mmss_clk = NULL;
+
 	ret = dsi_get_version(msm_host->ctrl_base, &major, &minor);
 	if (ret) {
-		dev_err_probe(dev, ret, "%s: Invalid version\n", __func__);
+		dev_err_probe(dev, ret, "%s: Invalid version (VERSION=%08x shifted=%08x)\n",
+			      __func__, readl(msm_host->ctrl_base + REG_DSI_VERSION),
+			      readl(msm_host->ctrl_base + DSI_6G_REG_SHIFT + REG_DSI_VERSION));
 		goto disable_clks;
 	}
 
@@ -233,6 +250,8 @@ dsi_get_config(struct msm_dsi_host *msm_host)
 	DBG("%s: Version %x:%x\n", __func__, major, minor);
 
 disable_clks:
+	clk_disable_unprepare(core_mmss_clk);
+	clk_disable_unprepare(bus_clk);
 	clk_disable_unprepare(ahb_clk);
 runtime_put:
 	pm_runtime_put_sync(dev);

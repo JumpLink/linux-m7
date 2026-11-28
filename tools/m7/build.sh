@@ -85,6 +85,9 @@ if [ "${SKIP_READER_BUILD:-0}" != 1 ]; then
 	"$cross"gcc -marm -nostdlib -static -O2 -Wall -Wextra \
 		-fno-builtin -fno-stack-protector -Wl,-e,_start \
 		-o "$build/reboot-bootloader" "$root/tools/m7/reboot_bootloader.c"
+	"$cross"gcc -marm -nostdlib -static -O2 -Wall -Wextra \
+		-fno-builtin -fno-stack-protector -Wl,-e,_start \
+		-o "$build/m7-kexec" "$root/tools/m7/kexec_load.c"
 else
 	[ -x "$build/readmem" ] || {
 		echo "missing prebuilt ARM reader: $build/readmem" >&2
@@ -92,6 +95,10 @@ else
 	}
 	[ -x "$build/reboot-bootloader" ] || {
 		echo "missing prebuilt ARM reboot helper: $build/reboot-bootloader" >&2
+		exit 1
+	}
+	[ -x "$build/m7-kexec" ] || {
+		echo "missing prebuilt ARM kexec loader: $build/m7-kexec" >&2
 		exit 1
 	}
 fi
@@ -168,6 +175,7 @@ SCRIPT
 chmod 0755 "$initramfs/usr/share/udhcpc/default.script"
 install -m 0755 "$root/tools/m7/initramfs/init" "$initramfs/init"
 install -m 0755 "$build/reboot-bootloader" "$initramfs/bin/reboot-bootloader"
+install -m 0755 "$build/m7-kexec" "$initramfs/bin/m7-kexec"
 if [ "${M7_DIAGNOSTIC_REBOOT:-0}" = 1 ]; then
 	: > "$initramfs/m7-diag-reboot"
 fi
@@ -224,7 +232,7 @@ mkbootimg \
 	--cmdline "$cmdline" \
 	--output "$build/boot.img"
 
-sha256sum "$build/boot.img" "$build/zImage-dtb" "$dtb" "$build/initramfs.cpio.gz" "$build/readmem" "$build/reboot-bootloader" "$build/.config" > "$build/SHA256SUMS"
+sha256sum "$build/boot.img" "$build/zImage-dtb" "$dtb" "$build/initramfs.cpio.gz" "$build/readmem" "$build/reboot-bootloader" "$build/m7-kexec" "$build/.config" > "$build/SHA256SUMS"
 if [ -f "$build/wifi-tools.json" ]; then
 	sha256sum "$build/wifi-tools.json" >> "$build/SHA256SUMS"
 fi

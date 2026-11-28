@@ -34,6 +34,10 @@
 
 #define DSI_RESET_TOGGLE_DELAY_MS 20
 
+static bool m7_dsi_no_te;
+module_param(m7_dsi_no_te, bool, 0644);
+MODULE_PARM_DESC(m7_dsi_no_te, "M7 diagnostic: do not wait for the tearing-effect signal");
+
 static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc_config *dsc);
 
 static int dsi_get_version(const void __iomem *base, u32 *major, u32 *minor)
@@ -885,7 +889,8 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 
 	data = 0;
 	/* Always assume dedicated TE pin */
-	data |= DSI_TRIG_CTRL_TE;
+	if (!m7_dsi_no_te)
+		data |= DSI_TRIG_CTRL_TE;
 	data |= DSI_TRIG_CTRL_MDP_TRIGGER(TRIGGER_NONE);
 	data |= DSI_TRIG_CTRL_DMA_TRIGGER(TRIGGER_SW);
 	data |= DSI_TRIG_CTRL_STREAM(msm_host->channel);

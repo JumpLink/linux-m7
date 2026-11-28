@@ -907,6 +907,49 @@ drain bug and not DMA. The `86 7a 88 52` bytes are genuinely in the FIFO and
 read out cleanly; they are a frame the host sampled mid-delivery. The next
 experiment is a higher SDCC3 clock, which was always a separate open test.
 
+### Probes 124-: command-mode frames reach DSI (module bisection)
+
+Method: the base image stays flashed; only `msm.ko` is rebuilt, uploaded over
+the ACM shell and loaded with diagnostic parameters (`m7_blt*`, `m7_kick`,
+`m7_dsi_no_te`, `m7_blt_map`). A hard hang is recovered without a key press by
+killing the init's watchdog pet loop (HBOOT's watchdog bites after ~30 s).
+
+Findings, in the order they were established:
+
+1. **MDP4 command mode needs more than the video path.** DSI stream select
+   (`0xa0=0x10`, `0xa4=0`), no `DSI_ENABLE`, an overlay kick per flush
+   (`OVLP0_KICK`), `OVERLAY0_DONE` -> `DMA_P_KICK`, and the overlay output in a
+   BLT buffer that DMA_P reads (downstream `mdp4_overlay_dsi_cmd.c`).
+2. **The stall was the IOMMU, not DSI or TE.** Earlier hypotheses (TE bit in
+   `DSI_TRIG_CTRL`, missing `0x35` TE-on, vsync clock/GPIO) were each tested and
+   changed nothing; `m7_dsi_no_te=1` and `mdp_vsync_clk` enabled still left
+   `DISP_STATUS=4`. The decisive read was ctx0 of `mdp_port0`:
+   `FSR=0x40000006 FAR=0xE0400000`, i.e. a translation fault exactly at the end
+   of the mapped window. Both engines go through the MDP IOMMU, a context fault
+   stalls the access (`CFCFG=1`) and the overlay/DMA never completes. A physical
+   address as BLT base is therefore wrong: the buffer must sit at a mapped IOVA.
+3. **Register offsets of `msm_iommu`:** context bank N is at `base + (N << 12)`
+   (`SCTLR 0x0, TTBR0 0x10, FSR 0x20, FAR 0x28, FSYNR0 0x2c`); the global block
+   is at `base + 0xFF000` (`M2VCBR_N`) and `0xFFF80` (`CR, EAR, ESR, ESYNR0/1`).
+   Earlier dumps at `+0x1000`/`+0x4c` read ctx1 and an unrelated register.
+4. **First flip never completed.** The first atomic flush runs before the
+   encoder calls `mdp4_crtc_set_intf()`, so `cmd_mode` is still false and no
+   kick happens; the flip only finished after the 10 s `flip_done` timeout forced
+   another commit. `mdp4_crtc_set_intf()` now kicks once after setting up the
+   buffer. Result: `OVERLAY_DONE` and `DMA_P_DONE` at the first commit, no
+   `vblank time out`, no `flip_done` timeout, `FSR=0`, `DISP_STATUS=0`.
+
+Working configuration for the test: two 4 MB physically contiguous chunks,
+`iommu_map()`ed back to back at IOVA `0xe0000000` (1 MB sections), full
+1080x1920 ROI.
+
+Open: the GEM-backed buffer (`msm_gem_kernel_new`, 4 KB pages, IOVA
+`0x7fd000`) still hangs the bus as soon as the overlay writes more than a few
+pages, although a read of the page tables shows complete, valid L1/L2 entries.
+Until that is understood the sections workaround stays in as a diagnostic
+(`m7_blt_phys`, `m7_blt_map`). The panel is still dark: the backlight is off
+(GPIO 86 low, PWM revision read returns `-6`), so visible output is not proven.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

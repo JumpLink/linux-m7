@@ -9,20 +9,44 @@ XML = (MSM / "registers/display/mdp4.xml").read_text()
 
 
 class Mdp4CommandModeTest(unittest.TestCase):
+    def kick_helper(self):
+        body = CRTC[CRTC.index("static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)\n{"):]
+        return body[:body.index("\n}\n")]
+
     def test_flush_kicks_the_overlay_processor_in_command_mode(self):
         body = CRTC[CRTC.index("mdp4_crtc_atomic_flush("):]
         body = body[:body.index("#define CURSOR_WIDTH")]
-        self.assertIn("if (mdp4_crtc->cmd_mode)", body)
-        self.assertIn("REG_MDP4_OVLP0_KICK", body)
+        self.assertIn("mdp4_crtc_kick_cmd(crtc)", body)
+        helper = self.kick_helper()
+        self.assertIn("!mdp4_crtc->cmd_mode", helper)
+        self.assertIn("REG_MDP4_OVLP0_KICK", helper)
+
+    def test_interface_choice_kicks_the_frame_the_first_flush_missed(self):
+        # The first atomic flush runs before the encoder reports the interface,
+        # so cmd_mode is still false and no kick happens; without a kick after
+        # set_intf() the first flip never completes (flip_done timeout).
+        body = CRTC[CRTC.index("void mdp4_crtc_set_intf"):]
+        self.assertLess(body.index("mdp4_crtc_setup_blt(crtc);"),
+                        body.index("mdp4_crtc_kick_cmd(crtc);"))
 
     def test_finished_overlay_kicks_the_dma_engine(self):
         self.assertIn("overlay_done.irqmask = MDP4_IRQ_OVERLAY0_DONE", CRTC)
         body = CRTC[CRTC.index("mdp4_crtc_overlay_done_irq("):]
-        body = body[:body.index("}")]
+        body = body[:body.index("\n}\n")]
         self.assertIn("REG_MDP4_DMA_P_KICK", body)
-        flush = CRTC[CRTC.index("mdp4_crtc_atomic_flush("):]
-        flush = flush[:flush.index("#define CURSOR_WIDTH")]
-        self.assertLess(flush.index("&mdp4_crtc->overlay_done"), flush.index("REG_MDP4_OVLP0_KICK"))
+        helper = self.kick_helper()
+        self.assertLess(helper.index("&mdp4_crtc->overlay_done"), helper.index("REG_MDP4_OVLP0_KICK"))
+
+    def test_command_mode_blends_into_a_buffer_the_dma_engine_reads(self):
+        body = CRTC[CRTC.index("static void mdp4_crtc_setup_blt(struct drm_crtc *crtc)\n{"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("msm_gem_kernel_new", body)
+        self.assertIn("REG_MDP4_OVLP_CFG(ovlp), 0x08", body)
+        # Both engines must use an address the MDP IOMMU translates: a physical
+        # address faults (FAR in ctx0) and stalls the overlay processor.
+        self.assertIn("REG_MDP4_OVLP_BASE(ovlp), mdp4_crtc->blt_dma_iova", body)
+        self.assertIn("REG_MDP4_DMA_SRC_BASE(dma), mdp4_crtc->blt_dma_iova", body)
+        self.assertIn("mdp4_crtc_setup_blt(crtc);", CRTC[CRTC.index("void mdp4_crtc_set_intf"):])
 
     def test_the_interface_choice_reaches_the_crtc(self):
         self.assertIn("mdp4_crtc->cmd_mode = intf == INTF_DSI_CMD", CRTC)

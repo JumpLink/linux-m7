@@ -163,6 +163,11 @@ class ConfigureTtyTest(unittest.TestCase):
         ):
             self.assertFalse(configure_tty(42))
 
+    def test_fresh_acm_node_permission_denied_is_transient(self):
+        from tools.m7.capture_serial import transient_tty_error
+
+        self.assertTrue(transient_tty_error(PermissionError(errno.EACCES, "udev lag")))
+
     def test_non_transient_termios_error_propagates(self):
         with mock.patch(
             "tools.m7.capture_serial.termios.tcgetattr",

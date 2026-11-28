@@ -177,7 +177,7 @@ fi
 # Display and panel drivers are modules so a bad probe cannot stop the first-boot
 # shell: load them by hand with m7-modules-load once the console is up.
 if [ -d "$build/modroot" ]; then
-	python3 "$root/tools/m7/modorder.py" "$build/modroot" "$initramfs/lib/modules"
+	python3 "$root/tools/m7/modorder.py" "$build/modroot" "$initramfs/lib/modules" msm panel_htc_m7ul
 	install -m 0755 "$root/tools/m7/initramfs/m7-modules-load" "$initramfs/bin/m7-modules-load"
 fi
 printf 'root:x:0:0:root:/root:/bin/sh\n' > "$initramfs/etc/passwd"

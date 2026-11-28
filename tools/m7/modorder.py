@@ -26,8 +26,10 @@ def module_depends(path):
     return [name.decode().replace("-", "_") for name in match.group(1).split(b",")]
 
 
-def load_order(modules):
-    """Return module names, dependencies first. `modules` maps name -> path."""
+def load_order(modules, roots=None):
+    """Return module names, dependencies first. `modules` maps name -> path.
+
+    With `roots`, only those modules and their dependencies are returned."""
     order = []
     state = {}
 
@@ -44,7 +46,9 @@ def load_order(modules):
         state[name] = "done"
         order.append(name)
 
-    for name in sorted(modules):
+    for name in sorted(roots if roots else modules):
+        if name not in modules:
+            raise ValueError(f"requested module {name} was not installed")
         visit(name)
     return order
 
@@ -53,6 +57,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("modroot", type=pathlib.Path)
     parser.add_argument("output", type=pathlib.Path)
+    parser.add_argument("roots", nargs="*", help="only these modules and their dependencies")
     args = parser.parse_args(argv)
 
     modules = {}
@@ -61,7 +66,7 @@ def main(argv):
         if name in modules:
             raise ValueError(f"duplicate module name {name}")
         modules[name] = path
-    order = load_order(modules)
+    order = load_order(modules, [r.replace('-', '_') for r in args.roots])
     args.output.mkdir(parents=True, exist_ok=True)
     for name in order:
         shutil.copyfile(modules[name], args.output / f"{name}.ko")

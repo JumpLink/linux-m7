@@ -26,6 +26,18 @@ class ModorderTest(unittest.TestCase):
             self.assertLess(order.index("gpu_sched"), order.index("msm"))
             self.assertLess(order.index("msm"), order.index("panel_htc_m7ul"))
 
+    def test_roots_pull_in_only_their_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            modules = {
+                "msm": fake_module(root / "msm.ko", "gpu_sched"),
+                "gpu_sched": fake_module(root / "gpu_sched.ko", ""),
+                "tuner": fake_module(root / "tuner.ko", ""),
+            }
+            self.assertEqual(load_order(modules, ["msm"]), ["gpu_sched", "msm"])
+            with self.assertRaises(ValueError):
+                load_order(modules, ["absent"])
+
     def test_missing_dependency_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

@@ -26,6 +26,11 @@ class KexecTest(unittest.TestCase):
         self.assertIn("kexec_load.c", BUILD)
         self.assertIn('"$initramfs/bin/m7-kexec"', BUILD)
 
+    def test_loader_reports_the_errno_without_a_division(self):
+        self.assertIn("kexec_load failed, errno", LOADER)
+        self.assertNotIn(" / 10", LOADER)
+        self.assertNotIn("% 10", LOADER)
+
     def test_loader_has_no_libc_dependency(self):
         self.assertIsNone(re.search(r"#include\s*<", LOADER))
 

@@ -56,6 +56,27 @@ static void say(const char *text)
 	syscall4(NR_write, 2, (long)text, length, 0);
 }
 
+/* No division: the libc-free build has no __aeabi_idivmod. */
+static void say_number(long value)
+{
+	static const long place[] = { 1000, 100, 10, 1 };
+	char digits[5];
+	int i, n = 0;
+
+	for (i = 0; i < 4; i++) {
+		char digit = '0';
+
+		while (value >= place[i]) {
+			value -= place[i];
+			digit++;
+		}
+		if (n || digit != '0' || i == 3)
+			digits[n++] = digit;
+	}
+	digits[n] = 0;
+	say(digits);
+}
+
 static __attribute__((noreturn)) void fail(const char *text)
 {
 	say(text);
@@ -93,9 +114,13 @@ void start_c(long *stack)
 	segment.bufsz = size;
 	segment.mem = LOAD_ADDRESS;
 	segment.memsz = (size + PAGE_MASK_4K) & ~PAGE_MASK_4K;
-	if (syscall4(NR_kexec_load, LOAD_ADDRESS, 1, (long)&segment,
-		     KEXEC_ARCH_ARM) < 0)
-		fail("m7-kexec: kexec_load failed\n");
+	got = syscall4(NR_kexec_load, LOAD_ADDRESS, 1, (long)&segment,
+		       KEXEC_ARCH_ARM);
+	if (got < 0) {
+		say("m7-kexec: kexec_load failed, errno ");
+		say_number(-got);
+		fail("\n");
+	}
 
 	say("m7-kexec: image loaded, jumping\n");
 	syscall4(NR_sync, 0, 0, 0, 0);

@@ -103,6 +103,10 @@ if [ "${SKIP_KERNEL_BUILD:-0}" != 1 ]; then
 	fi
 	make -C "$root" O="$build" ARCH=arm CROSS_COMPILE="$cross" -j"$jobs" zImage
 	make -C "$root" O="$build" ARCH=arm CROSS_COMPILE="$cross" -j"$jobs" dtbs
+	make -C "$root" O="$build" ARCH=arm CROSS_COMPILE="$cross" -j"$jobs" modules
+	rm -rf "$build/modroot"
+	make -C "$root" O="$build" ARCH=arm CROSS_COMPILE="$cross" \
+		INSTALL_MOD_PATH="$build/modroot" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
 fi
 kernel=$build/arch/arm/boot/zImage
 dtb=$build/arch/arm/boot/dts/qcom/$dtb_name.dtb
@@ -140,7 +144,7 @@ initramfs=$build/initramfs
 rm -rf "$initramfs"
 mkdir -p "$initramfs"/{bin,sbin,dev,proc,sys,config,run,tmp,root,usr/bin,etc}
 cp "$busybox" "$initramfs/bin/busybox"
-for applet in sh mount mkdir ls head sleep ln echo cat uname dmesg hostname poweroff reboot grep tr cut ip ifconfig route udhcpc ping wget nc; do
+for applet in sh mount mkdir ls head sleep ln echo cat uname dmesg hostname poweroff reboot grep tr cut ip ifconfig route udhcpc ping wget nc insmod lsmod rmmod; do
 	ln -s busybox "$initramfs/bin/$applet"
 done
 
@@ -169,6 +173,12 @@ if [ "${M7_DIAGNOSTIC_REBOOT:-0}" = 1 ]; then
 fi
 if [ "${M7_WATCHDOG_PET:-0}" = 1 ]; then
 	: > "$initramfs/m7-wdt-pet"
+fi
+# Display and panel drivers are modules so a bad probe cannot stop the first-boot
+# shell: load them by hand with m7-modules-load once the console is up.
+if [ -d "$build/modroot" ]; then
+	python3 "$root/tools/m7/modorder.py" "$build/modroot" "$initramfs/lib/modules"
+	install -m 0755 "$root/tools/m7/initramfs/m7-modules-load" "$initramfs/bin/m7-modules-load"
 fi
 printf 'root:x:0:0:root:/root:/bin/sh\n' > "$initramfs/etc/passwd"
 printf 'root:x:0:\n' > "$initramfs/etc/group"

@@ -1,0 +1,12 @@
+#!/bin/busybox sh
+# Load the modules of this image in dependency order, optionally stopping after
+# the module named in $1. Each step is logged to the kernel console first, so a
+# hang leaves its name as the last line on the live serial log.
+
+stop=$1
+while read -r name; do
+	echo "m7-modules: insmod $name" > /dev/kmsg
+	insmod "/lib/modules/$name.ko" || echo "m7-modules: $name failed rc=$?" > /dev/kmsg
+	[ "$name" = "$stop" ] && break
+done < /lib/modules/order
+echo "m7-modules: done" > /dev/kmsg

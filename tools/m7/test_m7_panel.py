@@ -228,7 +228,7 @@ class M7PanelTests(unittest.TestCase):
             self.assertIn("output-low;", state)
 
     def test_driver_is_built_and_bound(self):
-        self.assertIn("CONFIG_DRM_PANEL_HTC_M7UL=y", DEFCONFIG.read_text())
+        self.assertIn("CONFIG_DRM_PANEL_HTC_M7UL=m", DEFCONFIG.read_text())
         self.assertIn(
             "obj-$(CONFIG_DRM_PANEL_HTC_M7UL) += panel-htc-m7ul.o",
             (ROOT / "drivers/gpu/drm/panel/Makefile").read_text(),

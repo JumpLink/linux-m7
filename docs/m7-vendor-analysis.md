@@ -193,15 +193,21 @@ So the overlay processor writes `OVLP_BASE` around the IOMMU, and only the DMA
 engine reads through it. The first, partly working tests had only filled the
 physical buffer by hand.
 
-The fix is one physically contiguous 6 MiB block from `alloc_contig_pages()`
-(`dma_alloc_pages()` stops at order 10), mapped IOVA == PA in the MDP IOMMU,
-so a single address is right for both paths. The same address goes into
-`OVLP_BASE` and the DMA source.
+The first fix used one physically contiguous 6 MiB block from
+`alloc_contig_pages()` (`dma_alloc_pages()` stops at order 10), mapped IOVA ==
+PA in the MDP IOMMU, so a single address was right for both paths. Probe 125
+replaced that allocation on the M7 with a `no-map` `memory-region` at
+`0x8a000000`: no kernel mapping and no allocation failure on fragmented RAM.
+CMA stays as the fallback for boards without the property. The same address
+goes into `OVLP_BASE` and the DMA source.
 
-**Status: verified on the physical panel.** `/dev/fb0` fills the buffer, the
-panel shows it, and fbcon text appears with the Terminus 16x32 font (67x60
-characters). The fbdev needs `FBINFO_VIRTFB` (its buffer is a vmapped GEM
-object) and has a 32-byte line padding (stride 4352 for 1080 pixels).
+**Status: verified on the physical panel with both allocators.** `/dev/fb0`
+fills the CMA block and the reserved region, and the panel shows the colour
+test in both cases. With the region, the registers hold `0x8a000000`, System
+RAM has a 6 MiB hole there and `CmaFree` is practically full. fbcon text appears
+with the Terminus 16x32 font (67x60 characters). The fbdev needs
+`FBINFO_VIRTFB` (its buffer is a vmapped GEM object) and has a 32-byte line
+padding (stride 4352 for 1080 pixels).
 
 ## Translation rules
 
@@ -231,8 +237,8 @@ drives the 1080p command path).
 4. Can the GPU path (Adreno, currently disabled) share the contiguous BLT
    design, or does the overlay-bypasses-IOMMU finding require a different
    buffer ownership model there?
-5. Can the BLT buffer come from a `reserved-memory` region instead of CMA, so
-   the 6 MiB block cannot fail on a fragmented system?
+The BLT buffer question is answered: a `reserved-memory` `no-map` region works
+and is preferred on the M7, with CMA retained as fallback.
 
 ## Running protocol
 
@@ -250,6 +256,7 @@ drives the 1080p command path).
 | 2026-11-29 | BLT buffer | Overlay writes physical addresses, DMA reads through the IOMMU; one contiguous 1:1 buffer | Verified on panel |
 | 2026-11-29 | fbdev and fbcon | Colour bands, orientation, stride and 16x32 text confirmed by the user | Verified on panel |
 | 2026-11-29 | `reboot -f` with PS_HOLD | Ends in `05c6:9008`; watchdog bite is the only reset back to the image | Verified on hardware |
+| 2026-11-30 | Reserved BLT region | 6 MiB `no-map` at `0x8a000000`; both engines use it, CMA stays full, colour test visible | Verified on panel |
 
 ## Blog narrative
 

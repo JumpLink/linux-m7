@@ -1079,6 +1079,18 @@ colour frame buffer device 67x60`, which is 1080/16 by 1920/32: Terminus 16x32
 is in use. 0 warnings, 0 oopses, 0 vblank timeouts. Five test lines were
 written to `/dev/tty0`; the visual check of the larger text is with the user.
 
+### Probe 125 result: a reserved no-map BLT region
+
+Probe 125 flashed at commit `d35d660fd97f` and booted
+(`7.1.0-gd35d660fd97f`). After loading the modules, `OVLP_BASE` and the DMA_P
+source are both `0x8a000000`. `/proc/iomem` shows System RAM ending at
+`0x89ffffff` and resuming at `0x8a600000`: exactly the 6 MiB no-map region.
+`CmaFree` is 65144 of 65536 kB, so the BLT buffer is not consuming CMA.
+The colour test written through `/dev/fb0` appears exactly as expected
+(red, green-left, blue-left-third, white-right-third); 0 warnings, 0 vblank
+timeouts, no IOMMU fault. The reserved region replaces the fragile CMA path;
+CMA remains the fallback when no memory-region is present.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

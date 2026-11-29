@@ -1039,6 +1039,18 @@ fbdev -> overlay -> BLT -> DMA -> DSI -> panel path works.
 The ACM helpers (`put.py`, `ser.py`, `recycle.sh`, `stage.sh`, `run.sh`,
 `pstore.py`, `dload.py`) now live in `tools/m7/acm/`.
 
+### fbdev flag and colour test
+
+`msm_fbdev` now sets `FBINFO_VIRTFB`; the `fb0: ... not in virtual address
+space` warning on every write is gone (0 hits after a cold boot). The fbdev is
+32 bpp, 1080x1920, stride 4352 bytes (32 bytes of padding per line, so test
+images must be written with that stride).
+
+Colour test written through `/dev/fb0`, four bands of 480 lines, top to bottom:
+red full width; green left half; blue left third; white right third. Expected
+on the panel: red/green/blue/white in that order, the partial bands at the left
+(green) and left (blue) and right (white) edge. Result from the user: pending.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

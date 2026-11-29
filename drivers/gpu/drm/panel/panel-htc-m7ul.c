@@ -126,26 +126,85 @@ static void m7ul_put_pwm_adapter(void *data)
 	i2c_put_adapter(data);
 }
 
-static void m7ul_report_pwm_revision(struct m7ul_panel *ctx)
+struct m7ul_pwm_write {
+	u8 reg;
+	u8 val;
+};
+
+/* HTC's resume sequence for PWM IC revision >= 2 (mipi_m7.c idx/val). */
+static const struct m7ul_pwm_write m7ul_pwm_rev2_init[] = {
+	{ 0x50, 0x02 }, { 0x01, 0x09 }, { 0x02, 0x78 }, { 0x05, 0x14 },
+	{ 0x00, 0x04 },
+};
+
+/* ... and for older revisions (idx1/val1 at full brightness); untested. */
+static const struct m7ul_pwm_write m7ul_pwm_rev1_init[] = {
+	{ 0x00, 0x04 }, { 0x01, 0x09 }, { 0x02, 0x78 }, { 0x03, 0xff },
+	{ 0x05, 0x14 },
+};
+
+static int m7ul_pwm_write_seq(struct m7ul_panel *ctx,
+			      const struct m7ul_pwm_write *seq, int count)
+{
+	int i, ret;
+
+	for (i = 0; i < count; i++) {
+		ret = i2c_smbus_write_byte_data(ctx->pwm_client, seq[i].reg,
+						seq[i].val);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/*
+ * The PWM IC only answers while BL_HW_EN is high (its revision read fails
+ * with -ENXIO before), so enable the pin first. Brightness is fixed at the
+ * vendor's maximum until a backlight device is registered.
+ */
+static void m7ul_backlight_on(struct m7ul_panel *ctx)
 {
 	struct device *dev = &ctx->dsi->dev;
 	s32 revision;
+	int ret;
 
 	if (!ctx->pwm_client)
 		return;
 
-	pr_emerg("M7_PANEL_PWM_REVISION_BEGIN\n");
+	pr_emerg("M7_PANEL_BACKLIGHT_BEGIN\n");
+	gpiod_set_value_cansleep(ctx->backlight_gpio, 1);
+	usleep_range(4000, 5000);
+
 	revision = i2c_smbus_read_byte_data(ctx->pwm_client,
 					    M7UL_PWM_REVISION_REG);
 	if (revision < 0) {
 		pr_emerg("M7_PANEL_PWM_REVISION_FAIL %d\n", (int)revision);
 		dev_err(dev, "failed to read backlight PWM revision: %d\n",
 			(int)revision);
+		gpiod_set_value_cansleep(ctx->backlight_gpio, 0);
 		return;
 	}
-
 	pr_emerg("M7_PANEL_PWM_REVISION %d\n", (int)revision);
 	dev_info(dev, "backlight PWM revision %d\n", (int)revision);
+
+	if (revision >= 2) {
+		ret = m7ul_pwm_write_seq(ctx, m7ul_pwm_rev2_init,
+					 ARRAY_SIZE(m7ul_pwm_rev2_init));
+		if (!ret) {
+			msleep(12);
+			ret = i2c_smbus_write_byte_data(ctx->pwm_client, 0x03, 0xff);
+		}
+	} else {
+		ret = m7ul_pwm_write_seq(ctx, m7ul_pwm_rev1_init,
+					 ARRAY_SIZE(m7ul_pwm_rev1_init));
+	}
+	if (ret) {
+		pr_emerg("M7_PANEL_BACKLIGHT_FAIL %d\n", ret);
+		dev_err(dev, "failed to program backlight PWM: %d\n", ret);
+		gpiod_set_value_cansleep(ctx->backlight_gpio, 0);
+		return;
+	}
+	pr_emerg("M7_PANEL_BACKLIGHT_DONE\n");
 }
 
 static void m7ul_panel_power_off(struct m7ul_panel *ctx)
@@ -210,8 +269,6 @@ static int m7ul_panel_prepare(struct drm_panel *panel)
 	clk_disable_unprepare(ctx->xo_clk);
 	pr_emerg("M7_PANEL_PREPARE_DONE\n");
 
-	m7ul_report_pwm_revision(ctx);
-
 	return 0;
 
 power_off:
@@ -262,7 +319,7 @@ static int m7ul_panel_enable(struct drm_panel *panel)
 	}
 	pr_emerg("M7_PANEL_ENABLE_DONE\n");
 
-	/* Keep BL_HW_EN low until the revision-specific PWM sequence is ported. */
+	m7ul_backlight_on(ctx);
 	return 0;
 }
 

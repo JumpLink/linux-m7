@@ -978,6 +978,14 @@ display-on. Confirmed from a cold boot without the software fill.
 Still open: the GEM-backed BLT buffer, backlight/PWM in the panel driver
 (currently by hand), TE (`0x35`), cleanup of the `m7_*` diagnostics.
 
+### Probe 124 result: backlight from the panel driver
+
+`m7ul_panel_enable()` now raises BL_HW_EN, reads the PWM IC revision (2) and
+writes HTC's revision >= 2 sequence (`50=02 01=09 02=78 05=14 00=04`, 12 ms,
+`03=ff`); older revisions use HTC's other table (untested). The pin has to go
+high first: before that the revision read fails with -ENXIO. From a cold boot
+the registers read back as the vendor values (`io86=0x3 r00=04 r03=ff r50=02`).
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

@@ -1053,8 +1053,10 @@ on the panel: red/green/blue/white in that order, the partial bands at the left
 
 fbcon text: after clearing the framebuffer and writing 20 lines to `/dev/tty0`,
 `/dev/fb0` holds about 100 KB of non-zero bytes (0 before), so the console
-draws through the same path. Text size on the panel: pending (8x16 font on a
-1080x1920 screen is small).
+draws through the same path. The user sees the text on the panel. The 8x16
+font is small on 1080x1920, so `m7_defconfig` now builds Terminus 16x32, which
+`get_default_font()` prefers on this resolution (Probe 124, together with the
+PS_HOLD restart handler that Probe 123 did not contain).
 
 ## Current result
 

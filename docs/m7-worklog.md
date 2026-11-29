@@ -1049,7 +1049,12 @@ images must be written with that stride).
 Colour test written through `/dev/fb0`, four bands of 480 lines, top to bottom:
 red full width; green left half; blue left third; white right third. Expected
 on the panel: red/green/blue/white in that order, the partial bands at the left
-(green) and left (blue) and right (white) edge. Result from the user: pending.
+(green) and left (blue) and right (white) edge. Result from the user: the panel shows exactly this, colours, orientation and stride are right.
+
+fbcon text: after clearing the framebuffer and writing 20 lines to `/dev/tty0`,
+`/dev/fb0` holds about 100 KB of non-zero bytes (0 before), so the console
+draws through the same path. Text size on the panel: pending (8x16 font on a
+1080x1920 screen is small).
 
 ## Current result
 

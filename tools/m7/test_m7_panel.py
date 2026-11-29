@@ -64,18 +64,22 @@ class M7PanelTests(unittest.TestCase):
         ):
             self.assertIn(setting, self.driver)
 
-    def test_minimal_init_enables_backlight_without_gamma_tables(self):
+    def test_minimal_init_sets_the_window_and_no_gamma_tables(self):
         enable = function_body(self.driver, "m7ul_panel_enable")
         self.assertEqual(
             re.findall(r"mipi_dsi_dcs_\w+_multi", enable),
             [
                 "mipi_dsi_dcs_exit_sleep_mode_multi",
+                "mipi_dsi_dcs_set_column_address_multi",
+                "mipi_dsi_dcs_set_page_address_multi",
                 "mipi_dsi_dcs_write_seq_multi",
                 "mipi_dsi_dcs_set_display_brightness_multi",
                 "mipi_dsi_dcs_set_display_on_multi",
             ],
         )
         self.assertIn("mipi_dsi_msleep(&dsi_ctx, 120);", enable)
+        self.assertIn("mipi_dsi_dcs_set_column_address_multi(&dsi_ctx, 0, 1080 - 1);", enable)
+        self.assertIn("mipi_dsi_dcs_set_page_address_multi(&dsi_ctx, 0, 1920 - 1);", enable)
         self.assertIn(
             "mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x2c);",
             enable,
@@ -107,7 +111,16 @@ class M7PanelTests(unittest.TestCase):
         prepare = function_body(self.driver, "m7ul_panel_prepare")
         disable = function_body(self.driver, "m7ul_panel_disable")
         power_off = function_body(self.driver, "m7ul_panel_power_off")
-        self.assertNotIn("gpiod_set_value_cansleep(ctx->backlight_gpio, 1)", self.driver)
+        enable = function_body(self.driver, "m7ul_panel_enable")
+        on = function_body(self.driver, "m7ul_backlight_on")
+        set_on = "gpiod_set_value_cansleep(ctx->backlight_gpio, 1)"
+        # the pin goes high only in the helper, after the display is on
+        self.assertEqual(self.driver.count(set_on), 1)
+        self.assertIn(set_on, on)
+        self.assertLess(
+            enable.index("mipi_dsi_dcs_set_display_on_multi"),
+            enable.index("m7ul_backlight_on(ctx);"),
+        )
         for body in (prepare, disable, power_off):
             self.assertIn("gpiod_set_value_cansleep(ctx->backlight_gpio, 0)", body)
         self.assertLess(
@@ -186,16 +199,31 @@ class M7PanelTests(unittest.TestCase):
         self.assertIsNotNone(block)
         self.assertNotIn("depends on BACKLIGHT_CLASS_DEVICE", block.group(1))
 
-    def test_pwm_revision_read_is_read_only(self):
+    def test_backlight_follows_the_vendor_sequence_for_the_revision(self):
         driver = self.driver
+        on = function_body(driver, "m7ul_backlight_on")
         self.assertIn("M7UL_PWM_I2C_ADDRESS\t0x36", driver)
         self.assertIn("M7UL_PWM_REVISION_REG\t0x1f", driver)
-        self.assertIn("i2c_smbus_read_byte_data(ctx->pwm_client,", driver)
-        self.assertIn("M7_PANEL_PWM_REVISION_BEGIN", driver)
-        self.assertIn("M7_PANEL_PWM_REVISION_FAIL %d", driver)
-        self.assertIn("M7_PANEL_PWM_REVISION %d", driver)
-        self.assertNotIn("i2c_smbus_write_byte_data", driver)
-        self.assertNotIn("gpiod_set_value_cansleep(ctx->backlight_gpio, 1)", driver)
+        self.assertIn("M7_PANEL_PWM_REVISION_FAIL %d", on)
+        self.assertIn("M7_PANEL_PWM_REVISION %d", on)
+        self.assertIn("M7_PANEL_BACKLIGHT_DONE", on)
+        # the IC answers only while BL_HW_EN is high
+        self.assertLess(
+            on.index("gpiod_set_value_cansleep(ctx->backlight_gpio, 1)"),
+            on.index("i2c_smbus_read_byte_data(ctx->pwm_client,"),
+        )
+        self.assertIn("if (revision >= 2)", on)
+        rev2 = driver[driver.index("m7ul_pwm_rev2_init[]"):]
+        rev2 = rev2[:rev2.index("};")]
+        self.assertEqual(
+            re.findall(r"\{ (0x[0-9a-f]+), (0x[0-9a-f]+) \}", rev2),
+            [("0x50", "0x02"), ("0x01", "0x09"), ("0x02", "0x78"),
+             ("0x05", "0x14"), ("0x00", "0x04")],
+        )
+        self.assertIn("msleep(12);", on)
+        self.assertIn("i2c_smbus_write_byte_data(ctx->pwm_client, 0x03, 0xff)", on)
+        # a failure switches the pin off again
+        self.assertGreaterEqual(on.count("gpiod_set_value_cansleep(ctx->backlight_gpio, 0)"), 2)
 
     def test_panel_resolves_the_pwm_bus_by_phandle(self):
         panel = node_override(self.dts, "dsi0")

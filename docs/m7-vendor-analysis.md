@@ -54,8 +54,9 @@ the vendor's primary link and Mainline's DSI0 are the same board path.
 **Status:** adopted for geometry, format, lane count and refresh. The vendor's
 830 MHz clock request remains a comparison point, not a value to copy blindly.
 Mainline MDP4 currently selects 266.667 MHz for APQ8064
-(`disp/mdp4/mdp4_kms.c:402-403`). Whether the lower rate sustains the command
-path must be established from measured clocks and display behavior.
+(`disp/mdp4/mdp4_kms.c:402-403`). The lower rate sustains the command path: a
+full-screen colour test and fbcon text are visible on the physical panel with
+zero vblank timeouts. The vendor's 830 MHz request is not needed here.
 
 ### Pins, rails and electrical mapping
 
@@ -105,10 +106,10 @@ boost.
 resume-like boost/reset timing on every prepare, but enables LVS5 before L2 and
 then pulses XO after releasing reset.
 
-**Status:** pin mapping and delays are verified. The L2/LVS5 ordering difference
-and the lack of a separate first-initialization path remain open. The current
-sequence must not be described as proven until the physical panel produces
-visible output.
+**Status:** pin mapping and first-boot power-up are verified: the current
+sequence produces a visible image. The L2/LVS5 ordering difference and the
+lack of a separate first-initialization path remain open because resume has
+not been exercised. Do not call resume correct from this result.
 
 ### Panel command sequence
 

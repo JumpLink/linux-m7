@@ -557,28 +557,6 @@ static const struct dev_pm_ops mdp4_pm_ops = {
 	.complete = msm_kms_pm_complete,
 };
 
-static int m7_vsync_clk;
-module_param(m7_vsync_clk, int, 0644);
-
-static void m7_enable_vsync_clk(struct device *dev)
-{
-	struct of_phandle_args args = { .args_count = 1, .args = { MDP_VSYNC_CLK } };
-	struct clk *clk;
-	int ret;
-
-	args.np = of_find_compatible_node(NULL, NULL, "qcom,mmcc-apq8064");
-	if (!args.np)
-		return;
-	clk = of_clk_get_from_provider(&args);
-	of_node_put(args.np);
-	if (IS_ERR(clk)) {
-		dev_err(dev, "M7_VSYNC_CLK get failed %pe\n", clk);
-		return;
-	}
-	ret = clk_prepare_enable(clk);
-	pr_emerg("M7_VSYNC_CLK enable ret=%d rate=%lu\n", ret, clk_get_rate(clk));
-}
-
 static int mdp4_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -626,9 +604,6 @@ static int mdp4_probe(struct platform_device *pdev)
 	mdp4_kms->lut_clk = devm_clk_get_optional(&pdev->dev, "lut_clk");
 	if (IS_ERR(mdp4_kms->lut_clk))
 		return dev_err_probe(dev, PTR_ERR(mdp4_kms->lut_clk), "failed to get lut_clk\n");
-
-	if (m7_vsync_clk)
-		m7_enable_vsync_clk(dev);
 
 	return msm_drv_probe(&pdev->dev, mdp4_kms_init, &mdp4_kms->base.base);
 }

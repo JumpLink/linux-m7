@@ -34,9 +34,9 @@
 
 #define DSI_RESET_TOGGLE_DELAY_MS 20
 
-static bool m7_dsi_no_te;
+static bool m7_dsi_no_te = true;
 module_param(m7_dsi_no_te, bool, 0644);
-MODULE_PARM_DESC(m7_dsi_no_te, "M7 diagnostic: do not wait for the tearing-effect signal");
+MODULE_PARM_DESC(m7_dsi_no_te, "do not wait for the tearing-effect signal (HTC One M7: TE is not used yet)");
 
 static int dsi_populate_dsc_params(struct msm_dsi_host *msm_host, struct drm_dsc_config *dsc);
 

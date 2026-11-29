@@ -40,13 +40,26 @@ class Mdp4CommandModeTest(unittest.TestCase):
     def test_command_mode_blends_into_a_buffer_the_dma_engine_reads(self):
         body = CRTC[CRTC.index("static void mdp4_crtc_setup_blt(struct drm_crtc *crtc)\n{"):]
         body = body[:body.index("\n}\n")]
-        self.assertIn("msm_gem_kernel_new", body)
+        self.assertIn("mdp4_crtc_alloc_blt", body)
         self.assertIn("REG_MDP4_OVLP_CFG(ovlp), 0x08", body)
         # Both engines must use an address the MDP IOMMU translates: a physical
         # address faults (FAR in ctx0) and stalls the overlay processor.
-        self.assertIn("REG_MDP4_OVLP_BASE(ovlp), mdp4_crtc->blt_dma_iova", body)
-        self.assertIn("REG_MDP4_DMA_SRC_BASE(dma), mdp4_crtc->blt_dma_iova", body)
+        self.assertIn("REG_MDP4_OVLP_BASE(ovlp), mdp4_crtc->blt_iova", body)
+        self.assertIn("REG_MDP4_DMA_SRC_BASE(dma), mdp4_crtc->blt_iova", body)
         self.assertIn("mdp4_crtc_setup_blt(crtc);", CRTC[CRTC.index("void mdp4_crtc_set_intf"):])
+
+    def test_blt_buffer_is_mapped_in_the_mdp_iommu(self):
+        # 4 KiB GEM pages hang the bus on a full-frame overlay write; the
+        # buffer is two 4 MiB chunks mapped back to back instead.
+        body = CRTC[CRTC.index("static int mdp4_crtc_alloc_blt("):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("iommu_map(domain, MDP4_BLT_IOVA + i * MDP4_BLT_CHUNK", body)
+        self.assertIn("MDP4_BLT_CHUNK,", body)
+
+    def test_no_diagnostic_parameters_are_left(self):
+        self.assertNotIn("module_param(m7_", CRTC)
+        self.assertNotIn("pr_emerg", CRTC)
+        self.assertNotIn("module_param(m7_", (MSM / "disp/mdp4/mdp4_kms.c").read_text())
 
     def test_the_interface_choice_reaches_the_crtc(self):
         self.assertIn("mdp4_crtc->cmd_mode = intf == INTF_DSI_CMD", CRTC)

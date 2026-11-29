@@ -17,19 +17,15 @@
 #include "mdp4_kms.h"
 #include "msm_gem.h"
 
-static int m7_blt_map;
-module_param(m7_blt_map, int, 0644);
-static int m7_kick = 1;
-module_param(m7_kick, int, 0644);
-static int m7_early_kick;
-module_param(m7_early_kick, int, 0644);
-static int m7_blt_lines = 8;
-module_param(m7_blt_lines, int, 0644);
-static int m7_blt_phys;
-module_param(m7_blt_phys, int, 0644);
-static int m7_blt = 4;
-module_param(m7_blt, int, 0644);
-MODULE_PARM_DESC(m7_blt, "M7 diagnostic: 1 buffer, 2 + overlay address, 3 + overlay BLT mode, 4 + DMA registers");
+/*
+ * The BLT buffer is made of 4 MiB chunks: the MDP's IOMMU hangs the bus when
+ * the overlay writes a full frame through 4 KiB pages (GEM buffers), but
+ * 1 MiB sections work. The chunks are mapped back to back above the GEM
+ * address space.
+ */
+#define MDP4_BLT_IOVA		0xe0000000UL
+#define MDP4_BLT_CHUNK		SZ_4M
+#define MDP4_BLT_CHUNKS		2
 
 struct mdp4_crtc {
 	struct drm_crtc base;
@@ -50,11 +46,8 @@ struct mdp4_crtc {
 	unsigned long frame_kicked;
 	spinlock_t frame_lock;
 
-	struct drm_gem_object *blt_bo;
-	void *blt_pages;
-	void *blt_vaddr;
+	void *blt_chunk[MDP4_BLT_CHUNKS];
 	uint64_t blt_iova;
-	uint64_t blt_dma_iova;
 	bool enabled;
 
 	/* which mixer/encoder we route output to: */
@@ -296,6 +289,54 @@ static void mdp4_crtc_mode_set_nofb(struct drm_crtc *crtc)
 }
 
 /*
+ * The pages are not unmapped here: the IOMMU domain is torn down first
+ * (mdp4_destroy), and the device is already off by then.
+ */
+static void mdp4_crtc_free_blt(struct drm_device *dev, void *ptr)
+{
+	struct mdp4_crtc *mdp4_crtc = ptr;
+	int i;
+
+	for (i = 0; i < MDP4_BLT_CHUNKS; i++)
+		if (mdp4_crtc->blt_chunk[i])
+			free_pages_exact(mdp4_crtc->blt_chunk[i], MDP4_BLT_CHUNK);
+}
+
+static int mdp4_crtc_alloc_blt(struct drm_crtc *crtc, size_t size)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	struct iommu_domain *domain = iommu_get_domain_for_dev(crtc->dev->dev);
+	int i, ret;
+
+	if (!domain || size > MDP4_BLT_CHUNK * MDP4_BLT_CHUNKS) {
+		dev_err(crtc->dev->dev, "no room for a %zu byte BLT buffer\n", size);
+		return -ENOMEM;
+	}
+
+	ret = drmm_add_action_or_reset(crtc->dev, mdp4_crtc_free_blt, mdp4_crtc);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < MDP4_BLT_CHUNKS; i++) {
+		mdp4_crtc->blt_chunk[i] = alloc_pages_exact(MDP4_BLT_CHUNK,
+							   GFP_KERNEL | __GFP_ZERO);
+		if (!mdp4_crtc->blt_chunk[i])
+			return -ENOMEM;
+
+		ret = iommu_map(domain, MDP4_BLT_IOVA + i * MDP4_BLT_CHUNK,
+				virt_to_phys(mdp4_crtc->blt_chunk[i]), MDP4_BLT_CHUNK,
+				IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
+		if (ret) {
+			dev_err(crtc->dev->dev, "failed to map the BLT buffer: %d\n", ret);
+			return ret;
+		}
+	}
+
+	mdp4_crtc->blt_iova = MDP4_BLT_IOVA;
+	return 0;
+}
+
+/*
  * A command-mode panel is fed from memory: the overlay processor blends into a
  * buffer (BLT, on demand) and the DMA engine reads that buffer out to DSI.
  * Downstream does the same with an RGB888 write-back buffer. The mainline
@@ -305,7 +346,6 @@ static void mdp4_crtc_setup_blt(struct drm_crtc *crtc)
 {
 	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
 	struct mdp4_kms *mdp4_kms = get_kms(crtc);
-	struct msm_drm_private *priv = crtc->dev->dev_private;
 	struct drm_display_mode *mode;
 	int ovlp = mdp4_crtc->ovlp;
 	enum mdp4_dma dma = mdp4_crtc->dma;
@@ -320,71 +360,18 @@ static void mdp4_crtc_setup_blt(struct drm_crtc *crtc)
 
 	stride = mode->hdisplay * 3;
 
-	if (m7_blt_phys && !mdp4_crtc->blt_pages) {
-		mdp4_crtc->blt_pages = alloc_pages_exact(min_t(size_t, stride * mode->vdisplay, SZ_4M),
-							 GFP_KERNEL | __GFP_ZERO);
-		if (!mdp4_crtc->blt_pages)
-			return;
-		mdp4_crtc->blt_iova = virt_to_phys(mdp4_crtc->blt_pages);
-		mdp4_crtc->blt_dma_iova = mdp4_crtc->blt_iova;
-		pr_emerg("M7_MDP4_BLT_PHYS %llx %u\n", mdp4_crtc->blt_iova, stride);
-		if (m7_blt_map) {
-			struct iommu_domain *dom = iommu_get_domain_for_dev(crtc->dev->dev);
-			int ret = -ENODEV;
-			void *tail = alloc_pages_exact(SZ_4M, GFP_KERNEL | __GFP_ZERO);
-
-			if (dom && tail) {
-				ret = iommu_map(dom, 0xe0000000, mdp4_crtc->blt_iova, SZ_4M,
-						IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
-				if (!ret)
-					ret = iommu_map(dom, 0xe0400000, virt_to_phys(tail), SZ_4M,
-							IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
-			}
-			pr_emerg("M7_MDP4_BLT_MAP ret=%d dom=%p\n", ret, dom);
-			if (!ret)
-				mdp4_crtc->blt_dma_iova = 0xe0000000;
-		}
-	}
-
-	if (!m7_blt_phys && !mdp4_crtc->blt_bo) {
-		void *vaddr = msm_gem_kernel_new(crtc->dev, stride * mode->vdisplay,
-						 MSM_BO_WC, priv->kms->vm,
-						 &mdp4_crtc->blt_bo,
-						 &mdp4_crtc->blt_iova);
-
-		if (IS_ERR(vaddr)) {
-			dev_err(crtc->dev->dev, "failed to allocate the BLT buffer: %ld\n",
-				PTR_ERR(vaddr));
-			mdp4_crtc->blt_bo = NULL;
-			return;
-		}
-		mdp4_crtc->blt_vaddr = vaddr;
-		memset(vaddr, 0xaa, stride * mode->vdisplay);
-		mdp4_crtc->blt_dma_iova = mdp4_crtc->blt_iova;
-		pr_emerg("M7_MDP4_BLT_BUFFER %llx %u\n", mdp4_crtc->blt_iova, stride);
-	}
-
-	if (m7_blt < 2)
+	if (!mdp4_crtc->blt_iova && mdp4_crtc_alloc_blt(crtc, stride * mode->vdisplay))
 		return;
 
-	mdp4_write(mdp4_kms, REG_MDP4_OVLP_BASE(ovlp), mdp4_crtc->blt_dma_iova);
+	mdp4_write(mdp4_kms, REG_MDP4_OVLP_BASE(ovlp), mdp4_crtc->blt_iova);
 	mdp4_write(mdp4_kms, REG_MDP4_OVLP_STRIDE(ovlp), stride);
-	mdp4_write(mdp4_kms, REG_MDP4_OVLP_CFG(ovlp) + 0x18, mdp4_crtc->blt_dma_iova);
-	if (m7_blt < 3)
-		return;
-
-	if (m7_blt >= 5) {
-		mdp4_write(mdp4_kms, REG_MDP4_OVLP_SIZE(ovlp), (m7_blt_lines << 16) | mode->hdisplay);
-		mdp4_write(mdp4_kms, REG_MDP4_OVLP_STRIDE(ovlp), stride);
-	}
+	mdp4_write(mdp4_kms, REG_MDP4_OVLP_CFG(ovlp) + 0x18, mdp4_crtc->blt_iova);
+	mdp4_write(mdp4_kms, REG_MDP4_OVLP_SIZE(ovlp), (mode->vdisplay << 16) | mode->hdisplay);
 	mdp4_write(mdp4_kms, REG_MDP4_OVLP_CFG(ovlp), 0x08);
 	opmode = mdp4_read(mdp4_kms, REG_MDP4_OVLP_OPMODE(ovlp)) & 0x4;
 	mdp4_write(mdp4_kms, REG_MDP4_OVLP_OPMODE(ovlp), opmode);
 
-	if (m7_blt < 4 || m7_blt == 5)
-		return;
-
-	mdp4_write(mdp4_kms, REG_MDP4_DMA_SRC_BASE(dma), mdp4_crtc->blt_dma_iova);
+	mdp4_write(mdp4_kms, REG_MDP4_DMA_SRC_BASE(dma), mdp4_crtc->blt_iova);
 	mdp4_write(mdp4_kms, REG_MDP4_DMA_SRC_STRIDE(dma), stride);
 }
 
@@ -466,8 +453,7 @@ static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)
 	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
 	unsigned long flags;
 
-	pr_emerg("M7_MDP4_KICK cmd=%d blt=%d kick=%d\n", mdp4_crtc->cmd_mode, m7_blt, m7_kick);
-	if (!mdp4_crtc->cmd_mode || m7_blt == 3 || !m7_kick)
+	if (!mdp4_crtc->cmd_mode || !mdp4_crtc->blt_iova)
 		return;
 
 	/*
@@ -705,7 +691,6 @@ static const struct drm_crtc_helper_funcs mdp4_crtc_helper_funcs = {
 
 static void mdp4_crtc_vblank_irq(struct mdp_irq *irq, uint32_t irqstatus)
 {
-	pr_emerg("M7_MDP4_DMA_P_DONE %08x\n", irqstatus);
 	struct mdp4_crtc *mdp4_crtc = container_of(irq, struct mdp4_crtc, vblank);
 	struct drm_crtc *crtc = &mdp4_crtc->base;
 	struct msm_drm_private *priv = crtc->dev->dev_private;
@@ -731,14 +716,6 @@ static void mdp4_crtc_overlay_done_irq(struct mdp_irq *irq, uint32_t irqstatus)
 	struct drm_crtc *crtc = &mdp4_crtc->base;
 
 	mdp_irq_unregister(&get_kms(crtc)->base, &mdp4_crtc->overlay_done);
-	pr_emerg("M7_MDP4_OVERLAY_DONE\n");
-	if (mdp4_crtc->blt_vaddr) {
-		u32 *v = mdp4_crtc->blt_vaddr;
-		unsigned int st = crtc->state->adjusted_mode.hdisplay * 3 / 4;
-
-		pr_emerg("M7_MDP4_BLT_DATA l0=%08x %08x l1=%08x l%d=%08x l%d=%08x\n", v[0], v[1], v[st],
-			 m7_blt_lines - 1, v[st * (m7_blt_lines - 1)], m7_blt_lines, v[st * m7_blt_lines]);
-	}
 	mdp4_write(get_kms(crtc), REG_MDP4_DMA_P_KICK, 0);
 }
 
@@ -797,7 +774,6 @@ void mdp4_crtc_set_intf(struct drm_crtc *crtc, enum mdp4_intf intf, int mixer)
 	uint32_t intf_sel;
 
 	mdp4_crtc->cmd_mode = intf == INTF_DSI_CMD;
-	pr_emerg("M7_MDP4_SET_INTF cmd=%d\n", mdp4_crtc->cmd_mode);
 
 	intf_sel = mdp4_read(mdp4_kms, REG_MDP4_DISP_INTF_SEL);
 
@@ -834,8 +810,6 @@ void mdp4_crtc_set_intf(struct drm_crtc *crtc, enum mdp4_intf intf, int mixer)
 
 	mdp4_crtc_setup_blt(crtc);
 	mdp4_crtc_kick_cmd(crtc);
-	if (m7_early_kick)
-		mdp4_crtc_kick_cmd(crtc);
 }
 
 void mdp4_crtc_wait_for_commit_done(struct drm_crtc *crtc)

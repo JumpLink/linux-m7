@@ -1002,6 +1002,21 @@ for at most 100 ms). Result from a cold boot: 0 vblank timeouts, 0 warnings,
 Without TE (`0x35`) the loop is not synchronised to the panel's refresh;
 that is the next thing to add.
 
+### Probe 124 result: diagnostics folded into the driver
+
+The `m7_blt*`, `m7_kick`, `m7_early_kick` and `m7_vsync_clk` parameters and the
+per-frame `pr_emerg` lines are gone. The command-mode path is now fixed:
+the overlay blends into two 4 MiB chunks that `mdp4_crtc_alloc_blt()` maps back
+to back at IOVA `0xe0000000` in the MDP IOMMU (4 KiB GEM pages still hang the
+bus on a full-frame overlay write), the DMA engine reads the same address, and
+the overlay size is the full mode. `m7_dsi_no_te` stays as a module parameter
+but now defaults to "no TE" until `0x35` is verified on the panel.
+
+Cold boot with no `m7_*` parameter: 0 vblank timeouts, 0 warnings, no IOMMU
+fault, `DMA_P` source `0xE0000000`, DSI interrupt counter 588 -> 628 in 2 s.
+Not yet seen on the panel: a real fbcon/DRM image (the last visual check was
+the white/black test buffer).
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

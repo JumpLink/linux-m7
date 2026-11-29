@@ -48,13 +48,16 @@ class Mdp4CommandModeTest(unittest.TestCase):
         self.assertIn("REG_MDP4_DMA_SRC_BASE(dma), mdp4_crtc->blt_iova", body)
         self.assertIn("mdp4_crtc_setup_blt(crtc);", CRTC[CRTC.index("void mdp4_crtc_set_intf"):])
 
-    def test_blt_buffer_is_mapped_in_the_mdp_iommu(self):
-        # 4 KiB GEM pages hang the bus on a full-frame overlay write; the
-        # buffer is two 4 MiB chunks mapped back to back instead.
+    def test_blt_buffer_is_contiguous_and_mapped_one_to_one(self):
+        # The overlay writes the BLT buffer around the IOMMU (OVLP_BASE is a
+        # physical address) while the DMA engine reads it through the IOMMU:
+        # a contiguous buffer mapped IOVA == PA is right for both.
         body = CRTC[CRTC.index("static int mdp4_crtc_alloc_blt("):]
         body = body[:body.index("\n}\n")]
-        self.assertIn("iommu_map(domain, MDP4_BLT_IOVA + i * MDP4_BLT_CHUNK", body)
-        self.assertIn("MDP4_BLT_CHUNK,", body)
+        self.assertIn("alloc_contig_pages(", body)
+        self.assertIn("dma_map_page(", body)
+        self.assertIn("iommu_map(domain, phys, phys,", body)
+        self.assertIn("mdp4_crtc->blt_iova = phys;", body)
 
     def test_no_diagnostic_parameters_are_left(self):
         self.assertNotIn("module_param(m7_", CRTC)

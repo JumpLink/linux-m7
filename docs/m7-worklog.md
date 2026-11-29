@@ -1017,6 +1017,23 @@ fault, `DMA_P` source `0xE0000000`, DSI interrupt counter 588 -> 628 in 2 s.
 Not yet seen on the panel: a real fbcon/DRM image (the last visual check was
 the white/black test buffer).
 
+### Probe 124 result: the overlay writes physical addresses
+
+With the 4 MiB chunks at IOVA `0xe0000000` the panel stayed black although the
+backlight was on: the BLT chunks in RAM never changed, while the DMA engine
+read from the IOVA without a fault. Forcing an unmapped address into `DMA_P`
+raised an IOMMU fault (FSR `0x40000006`), the same into `OVLP0` did not. So the
+overlay processor writes `OVLP_BASE` around the IOMMU, as a physical address;
+only the DMA engine reads through it. The earlier white/black test worked
+because the test wrote the physical chunk by hand.
+
+The BLT buffer is now one contiguous 6 MiB block from `alloc_contig_pages()`
+(CMA; `dma_alloc_pages()` fails above order 10), mapped IOVA == PA in the MDP
+IOMMU, so one address is right for both paths. Cold boot: `OVLP_BASE` and
+`DMA_P` source both `0x84000000`; after filling `/dev/fb0` the top third of the
+buffer is `0xFFFFFFFF`, the rest zero; 0 warnings, 0 vblank timeouts, no fault,
+DSI interrupts keep counting. Visual check on the panel is still open.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

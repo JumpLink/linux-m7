@@ -5,6 +5,8 @@
  */
 
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
+#include <linux/gfp.h>
 #include <linux/iommu.h>
 
 #include <drm/drm_crtc.h>
@@ -16,16 +18,6 @@
 
 #include "mdp4_kms.h"
 #include "msm_gem.h"
-
-/*
- * The BLT buffer is made of 4 MiB chunks: the MDP's IOMMU hangs the bus when
- * the overlay writes a full frame through 4 KiB pages (GEM buffers), but
- * 1 MiB sections work. The chunks are mapped back to back above the GEM
- * address space.
- */
-#define MDP4_BLT_IOVA		0xe0000000UL
-#define MDP4_BLT_CHUNK		SZ_4M
-#define MDP4_BLT_CHUNKS		2
 
 struct mdp4_crtc {
 	struct drm_crtc base;
@@ -46,7 +38,9 @@ struct mdp4_crtc {
 	unsigned long frame_kicked;
 	spinlock_t frame_lock;
 
-	void *blt_chunk[MDP4_BLT_CHUNKS];
+	struct page *blt_page;
+	size_t blt_size;
+	dma_addr_t blt_dma;
 	uint64_t blt_iova;
 	bool enabled;
 
@@ -295,44 +289,67 @@ static void mdp4_crtc_mode_set_nofb(struct drm_crtc *crtc)
 static void mdp4_crtc_free_blt(struct drm_device *dev, void *ptr)
 {
 	struct mdp4_crtc *mdp4_crtc = ptr;
-	int i;
 
-	for (i = 0; i < MDP4_BLT_CHUNKS; i++)
-		if (mdp4_crtc->blt_chunk[i])
-			free_pages_exact(mdp4_crtc->blt_chunk[i], MDP4_BLT_CHUNK);
+	if (!mdp4_crtc->blt_page)
+		return;
+
+	dma_unmap_page(dev->dev, mdp4_crtc->blt_dma, mdp4_crtc->blt_size,
+		       DMA_BIDIRECTIONAL);
+	free_contig_range(page_to_pfn(mdp4_crtc->blt_page),
+			  mdp4_crtc->blt_size >> PAGE_SHIFT);
 }
 
+/*
+ * The overlay processor writes the BLT buffer without going through the
+ * IOMMU: the address in OVLP_BASE reaches memory as a physical address, while
+ * the DMA engine reads it through the IOMMU. One physically contiguous buffer
+ * mapped 1:1 serves both, so the same value is right for either path.
+ *
+ * The CPU never touches the buffer; mapping it for DMA once writes back and
+ * invalidates whatever the previous owner left in the cache, so no stale
+ * line can be evicted over the overlay's output later.
+ */
 static int mdp4_crtc_alloc_blt(struct drm_crtc *crtc, size_t size)
 {
 	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
-	struct iommu_domain *domain = iommu_get_domain_for_dev(crtc->dev->dev);
-	int i, ret;
+	struct device *dev = crtc->dev->dev;
+	struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
+	phys_addr_t phys;
+	int ret;
 
-	if (!domain || size > MDP4_BLT_CHUNK * MDP4_BLT_CHUNKS) {
-		dev_err(crtc->dev->dev, "no room for a %zu byte BLT buffer\n", size);
-		return -ENOMEM;
-	}
+	if (!domain)
+		return -ENODEV;
+
+	size = ALIGN(size, SZ_1M);
 
 	ret = drmm_add_action_or_reset(crtc->dev, mdp4_crtc_free_blt, mdp4_crtc);
 	if (ret)
 		return ret;
 
-	for (i = 0; i < MDP4_BLT_CHUNKS; i++) {
-		mdp4_crtc->blt_chunk[i] = alloc_pages_exact(MDP4_BLT_CHUNK,
-							   GFP_KERNEL | __GFP_ZERO);
-		if (!mdp4_crtc->blt_chunk[i])
-			return -ENOMEM;
+	mdp4_crtc->blt_page = alloc_contig_pages(size >> PAGE_SHIFT, GFP_KERNEL,
+						 numa_node_id(), NULL);
+	if (!mdp4_crtc->blt_page) {
+		dev_err(dev, "no contiguous memory for a %zu byte BLT buffer\n", size);
+		return -ENOMEM;
+	}
+	mdp4_crtc->blt_size = size;
 
-		ret = iommu_map(domain, MDP4_BLT_IOVA + i * MDP4_BLT_CHUNK,
-				virt_to_phys(mdp4_crtc->blt_chunk[i]), MDP4_BLT_CHUNK,
-				IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
-		if (ret) {
-			dev_err(crtc->dev->dev, "failed to map the BLT buffer: %d\n", ret);
-			return ret;
-		}
+	mdp4_crtc->blt_dma = dma_map_page(dev, mdp4_crtc->blt_page, 0, size,
+					  DMA_BIDIRECTIONAL);
+	if (dma_mapping_error(dev, mdp4_crtc->blt_dma)) {
+		free_contig_range(page_to_pfn(mdp4_crtc->blt_page), size >> PAGE_SHIFT);
+		mdp4_crtc->blt_page = NULL;
+		return -ENOMEM;
 	}
 
-	mdp4_crtc->blt_iova = MDP4_BLT_IOVA;
+	phys = page_to_phys(mdp4_crtc->blt_page);
+	ret = iommu_map(domain, phys, phys, size, IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
+	if (ret) {
+		dev_err(dev, "failed to map the BLT buffer: %d\n", ret);
+		return ret;
+	}
+
+	mdp4_crtc->blt_iova = phys;
 	return 0;
 }
 

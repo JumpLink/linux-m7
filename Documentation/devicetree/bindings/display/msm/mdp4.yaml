@@ -39,6 +39,14 @@ properties:
   reg:
     maxItems: 1
 
+  memory-region:
+    maxItems: 1
+    description: >
+      Physically contiguous, no-map region for the write-back (BLT) buffer that
+      feeds a command-mode panel. The overlay processor writes it by physical
+      address, bypassing the IOMMU. Without it the driver allocates the buffer
+      from CMA.
+
   interrupts:
     maxItems: 1
 

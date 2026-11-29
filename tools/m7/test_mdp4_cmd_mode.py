@@ -59,6 +59,30 @@ class Mdp4CommandModeTest(unittest.TestCase):
         self.assertIn("iommu_map(domain, phys, phys,", body)
         self.assertIn("mdp4_crtc->blt_iova = phys;", body)
 
+    def test_blt_buffer_prefers_the_reserved_region(self):
+        body = CRTC[CRTC.index("static int mdp4_crtc_alloc_blt("):]
+        body = body[:body.index("\n}\n")]
+        self.assertLess(body.index("mdp4_crtc_blt_from_region("),
+                        body.index("alloc_contig_pages("))
+        helper = CRTC[CRTC.index("static int mdp4_crtc_blt_from_region("):]
+        helper = helper[:helper.index("\n}\n")]
+        self.assertIn('"memory-region"', helper)
+        self.assertIn("IS_ALIGNED(res.start, SZ_1M)", helper)
+        self.assertIn("resource_size(&res) < size", helper)
+
+    def test_dts_reserves_the_blt_region_for_the_mdp(self):
+        dts = (ROOT / "arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7ul.dts").read_text()
+        node = dts[dts.index("mdp4_blt: blt@8a000000"):]
+        node = node[:node.index("};")]
+        self.assertIn("reg = <0x8a000000 0x600000>;", node)
+        self.assertIn("no-map;", node)
+        # 1080 * 1920 * 3 bytes, rounded up to 1 MiB
+        self.assertGreaterEqual(0x600000, 1080 * 1920 * 3)
+        mdp = dts[dts.index("&mdp {"):]
+        self.assertIn("memory-region = <&mdp4_blt>;", mdp[:mdp.index("};")])
+        binding = (ROOT / "Documentation/devicetree/bindings/display/msm/mdp4.yaml").read_text()
+        self.assertIn("memory-region:", binding)
+
     def test_no_diagnostic_parameters_are_left(self):
         self.assertNotIn("module_param(m7_", CRTC)
         self.assertNotIn("pr_emerg", CRTC)

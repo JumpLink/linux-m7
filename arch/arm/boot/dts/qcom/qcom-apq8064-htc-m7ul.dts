@@ -49,6 +49,12 @@
 		#size-cells = <1>;
 		ranges;
 
+		/* 1080x1920 RGB888 command-mode BLT buffer, 6 MiB */
+		mdp4_blt: blt@8a000000 {
+			reg = <0x8a000000 0x600000>;
+			no-map;
+		};
+
 		ramoops@86000000 {
 			compatible = "ramoops";
 			reg = <0x86000000 0x100000>;
@@ -475,6 +481,10 @@
  */
 &mdp_dsi1_out {
 	remote-endpoint = <&dsi0_in>;
+};
+
+&mdp {
+	memory-region = <&mdp4_blt>;
 };
 
 &dsi0_in {

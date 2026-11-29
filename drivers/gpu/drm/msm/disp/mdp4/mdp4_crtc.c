@@ -8,6 +8,8 @@
 #include <linux/dma-mapping.h>
 #include <linux/gfp.h>
 #include <linux/iommu.h>
+#include <linux/of.h>
+#include <linux/of_address.h>
 
 #include <drm/drm_crtc.h>
 #include <drm/drm_flip_work.h>
@@ -305,10 +307,37 @@ static void mdp4_crtc_free_blt(struct drm_device *dev, void *ptr)
  * the DMA engine reads it through the IOMMU. One physically contiguous buffer
  * mapped 1:1 serves both, so the same value is right for either path.
  *
- * The CPU never touches the buffer; mapping it for DMA once writes back and
- * invalidates whatever the previous owner left in the cache, so no stale
- * line can be evicted over the overlay's output later.
+ * Prefer the "memory-region" of the device: a no-map region has no kernel
+ * mapping, so no stale cache line can be evicted over the overlay's output and
+ * the allocation cannot fail on fragmented memory. Without one, take a
+ * contiguous block from CMA; the CPU never touches it, and mapping it for DMA
+ * once writes back and invalidates whatever the previous owner left cached.
  */
+static int mdp4_crtc_blt_from_region(struct device *dev, size_t size,
+				     phys_addr_t *phys)
+{
+	struct device_node *np = of_parse_phandle(dev->of_node, "memory-region", 0);
+	struct resource res;
+	int ret;
+
+	if (!np)
+		return -ENODEV;
+
+	ret = of_address_to_resource(np, 0, &res);
+	of_node_put(np);
+	if (ret)
+		return ret;
+
+	if (resource_size(&res) < size || !IS_ALIGNED(res.start, SZ_1M)) {
+		dev_err(dev, "memory-region %pR does not fit a %zu byte BLT buffer\n",
+			&res, size);
+		return -EINVAL;
+	}
+
+	*phys = res.start;
+	return 0;
+}
+
 static int mdp4_crtc_alloc_blt(struct drm_crtc *crtc, size_t size)
 {
 	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
@@ -322,27 +351,34 @@ static int mdp4_crtc_alloc_blt(struct drm_crtc *crtc, size_t size)
 
 	size = ALIGN(size, SZ_1M);
 
-	ret = drmm_add_action_or_reset(crtc->dev, mdp4_crtc_free_blt, mdp4_crtc);
-	if (ret)
+	ret = mdp4_crtc_blt_from_region(dev, size, &phys);
+	if (ret == -ENODEV) {
+		ret = drmm_add_action_or_reset(crtc->dev, mdp4_crtc_free_blt, mdp4_crtc);
+		if (ret)
+			return ret;
+
+		mdp4_crtc->blt_page = alloc_contig_pages(size >> PAGE_SHIFT, GFP_KERNEL,
+							 numa_node_id(), NULL);
+		if (!mdp4_crtc->blt_page) {
+			dev_err(dev, "no contiguous memory for a %zu byte BLT buffer\n", size);
+			return -ENOMEM;
+		}
+		mdp4_crtc->blt_size = size;
+
+		mdp4_crtc->blt_dma = dma_map_page(dev, mdp4_crtc->blt_page, 0, size,
+						  DMA_BIDIRECTIONAL);
+		if (dma_mapping_error(dev, mdp4_crtc->blt_dma)) {
+			free_contig_range(page_to_pfn(mdp4_crtc->blt_page),
+					  size >> PAGE_SHIFT);
+			mdp4_crtc->blt_page = NULL;
+			return -ENOMEM;
+		}
+
+		phys = page_to_phys(mdp4_crtc->blt_page);
+	} else if (ret) {
 		return ret;
-
-	mdp4_crtc->blt_page = alloc_contig_pages(size >> PAGE_SHIFT, GFP_KERNEL,
-						 numa_node_id(), NULL);
-	if (!mdp4_crtc->blt_page) {
-		dev_err(dev, "no contiguous memory for a %zu byte BLT buffer\n", size);
-		return -ENOMEM;
-	}
-	mdp4_crtc->blt_size = size;
-
-	mdp4_crtc->blt_dma = dma_map_page(dev, mdp4_crtc->blt_page, 0, size,
-					  DMA_BIDIRECTIONAL);
-	if (dma_mapping_error(dev, mdp4_crtc->blt_dma)) {
-		free_contig_range(page_to_pfn(mdp4_crtc->blt_page), size >> PAGE_SHIFT);
-		mdp4_crtc->blt_page = NULL;
-		return -ENOMEM;
 	}
 
-	phys = page_to_phys(mdp4_crtc->blt_page);
 	ret = iommu_map(domain, phys, phys, size, IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
 	if (ret) {
 		dev_err(dev, "failed to map the BLT buffer: %d\n", ret);

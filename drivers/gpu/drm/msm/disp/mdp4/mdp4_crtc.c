@@ -37,6 +37,19 @@ struct mdp4_crtc {
 	int ovlp;
 	enum mdp4_dma dma;
 	bool cmd_mode;
+
+	/*
+	 * Command-mode panels have no scanout clock, so DMA_P_DONE (the vblank)
+	 * only follows a kick. While somebody waits for a vblank, refresh_work
+	 * pushes a frame after each completed one.
+	 */
+	struct delayed_work refresh_work;
+	bool vblank_wanted;
+	bool frame_inflight;
+	bool frame_dirty;
+	unsigned long frame_kicked;
+	spinlock_t frame_lock;
+
 	struct drm_gem_object *blt_bo;
 	void *blt_pages;
 	void *blt_vaddr;
@@ -389,6 +402,8 @@ static void mdp4_crtc_atomic_disable(struct drm_crtc *crtc,
 
 	/* Disable/save vblank irq handling before power is disabled */
 	drm_crtc_vblank_off(crtc);
+	mdp4_crtc->enabled = false;
+	cancel_delayed_work_sync(&mdp4_crtc->refresh_work);
 
 	mdp_irq_unregister(&mdp4_kms->base, &mdp4_crtc->err);
 	mdp4_disable(mdp4_kms);
@@ -401,7 +416,6 @@ static void mdp4_crtc_atomic_disable(struct drm_crtc *crtc,
 		spin_unlock_irqrestore(&mdp4_kms->dev->event_lock, flags);
 	}
 
-	mdp4_crtc->enabled = false;
 }
 
 static void mdp4_crtc_atomic_enable(struct drm_crtc *crtc,
@@ -450,13 +464,70 @@ static void mdp4_crtc_atomic_begin(struct drm_crtc *crtc,
 static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)
 {
 	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	unsigned long flags;
 
 	pr_emerg("M7_MDP4_KICK cmd=%d blt=%d kick=%d\n", mdp4_crtc->cmd_mode, m7_blt, m7_kick);
 	if (!mdp4_crtc->cmd_mode || m7_blt == 3 || !m7_kick)
 		return;
 
+	/*
+	 * One frame at a time: a second kick while the DMA still streams the
+	 * first one would corrupt it. Remember the request and replay it once
+	 * DMA_P_DONE arrives; a lost DONE only blocks for 100 ms.
+	 */
+	spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
+	if (mdp4_crtc->frame_inflight &&
+	    !time_after(jiffies, mdp4_crtc->frame_kicked + HZ / 10)) {
+		mdp4_crtc->frame_dirty = true;
+		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		return;
+	}
+	mdp4_crtc->frame_inflight = true;
+	mdp4_crtc->frame_dirty = false;
+	mdp4_crtc->frame_kicked = jiffies;
+	spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+
+	mdp_irq_register(&get_kms(crtc)->base, &mdp4_crtc->vblank);
 	mdp_irq_register(&get_kms(crtc)->base, &mdp4_crtc->overlay_done);
 	mdp4_write(get_kms(crtc), REG_MDP4_OVLP0_KICK, 0);
+}
+
+static void mdp4_crtc_refresh_work(struct work_struct *work)
+{
+	struct mdp4_crtc *mdp4_crtc = container_of(to_delayed_work(work),
+						   struct mdp4_crtc, refresh_work);
+
+	if (mdp4_crtc->enabled)
+		mdp4_crtc_kick_cmd(&mdp4_crtc->base);
+}
+
+/* Called from the MDP interrupt handler when DMA_P finished a frame. */
+void mdp4_crtc_frame_done(struct drm_crtc *crtc)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	bool again;
+
+	if (!mdp4_crtc->cmd_mode)
+		return;
+
+	spin_lock(&mdp4_crtc->frame_lock);
+	mdp4_crtc->frame_inflight = false;
+	again = mdp4_crtc->frame_dirty || mdp4_crtc->vblank_wanted;
+	spin_unlock(&mdp4_crtc->frame_lock);
+
+	if (again)
+		schedule_delayed_work(&mdp4_crtc->refresh_work,
+				      msecs_to_jiffies(16));
+}
+
+/* Called with the drm vblank refcount going 0 <-> 1. */
+void mdp4_crtc_vblank_wanted(struct drm_crtc *crtc, bool wanted)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+
+	mdp4_crtc->vblank_wanted = wanted;
+	if (wanted && mdp4_crtc->cmd_mode)
+		schedule_delayed_work(&mdp4_crtc->refresh_work, 0);
 }
 
 static void mdp4_crtc_atomic_flush(struct drm_crtc *crtc,
@@ -820,6 +891,8 @@ struct drm_crtc *mdp4_crtc_init(struct drm_device *dev,
 			dma_names[dma_id], ovlp_id);
 
 	spin_lock_init(&mdp4_crtc->cursor.lock);
+	spin_lock_init(&mdp4_crtc->frame_lock);
+	INIT_DELAYED_WORK(&mdp4_crtc->refresh_work, mdp4_crtc_refresh_work);
 
 	drm_flip_work_init(&mdp4_crtc->unref_cursor_work,
 			"unref cursor", unref_cursor_worker);

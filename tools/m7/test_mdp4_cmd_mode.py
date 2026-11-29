@@ -65,5 +65,30 @@ class Mdp4CommandModeTest(unittest.TestCase):
         self.assertIn('offset="0x000a4" name="DSI_TRIGGER_SEL"', XML)
 
 
+class Mdp4SoftVblankTest(unittest.TestCase):
+    def test_vblank_request_starts_the_refresh_loop(self):
+        irq = (MSM / "disp/mdp4/mdp4_irq.c").read_text()
+        self.assertIn("mdp4_crtc_vblank_wanted(crtc, true)", irq)
+        self.assertIn("mdp4_crtc_vblank_wanted(crtc, false)", irq)
+
+    def test_dma_done_feeds_the_next_frame(self):
+        irq = (MSM / "disp/mdp4/mdp4_irq.c").read_text()
+        self.assertIn("mdp4_crtc_frame_done(crtc)", irq)
+
+    def test_only_one_frame_is_in_flight(self):
+        kick = CRTC[CRTC.index("static void mdp4_crtc_kick_cmd("):]
+        kick = kick[:kick.index("\n}\n")]
+        self.assertIn("frame_inflight", kick)
+        self.assertIn("frame_dirty = true", kick)
+
+    def test_disable_stops_the_worker_before_clocks_go_away(self):
+        body = CRTC[CRTC.index("static void mdp4_crtc_atomic_disable("):]
+        body = body[:body.index("\n}\n")]
+        self.assertLess(body.index("enabled = false"),
+                        body.index("cancel_delayed_work_sync"))
+        self.assertLess(body.index("cancel_delayed_work_sync"),
+                        body.index("mdp4_disable(mdp4_kms)"))
+
+
 if __name__ == "__main__":
     unittest.main()

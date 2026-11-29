@@ -986,6 +986,22 @@ writes HTC's revision >= 2 sequence (`50=02 01=09 02=78 05=14 00=04`, 12 ms,
 high first: before that the revision read fails with -ENXIO. From a cold boot
 the registers read back as the vendor values (`io86=0x3 r00=04 r03=ff r50=02`).
 
+### Probe 124 result: software vblank for command mode
+
+fbcon's damage worker waits one vblank after every update. A command-mode
+panel has no scanout clock, so DMA_P_DONE only follows a kick and the wait
+timed out every second (`vblank wait timed out on crtc 0`, a WARN each time).
+
+`mdp4_crtc` now keeps a refresh loop: while the drm vblank refcount is held,
+each DMA_P_DONE schedules the next kick 16 ms later (one frame in flight at a
+time; a kick during a frame is replayed after its DONE, a lost DONE blocks
+for at most 100 ms). Result from a cold boot: 0 vblank timeouts, 0 warnings,
+579 DONE interrupts in the first 30 s, and the DSI interrupt counter moves
+(588, it stayed at 4 before) because `CMD_MDP_DONE` now arrives.
+
+Without TE (`0x35`) the loop is not synchronised to the panel's refresh;
+that is the next thing to add.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

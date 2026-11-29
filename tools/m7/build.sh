@@ -7,6 +7,8 @@ set -euo pipefail
 # reuses prebuilt ARM helpers when the cross compiler is unavailable on the host.
 # M7_FIRMWARE_DIR optionally supplies an unpacked brcmfmac4335-sdio.bin and NVRAM.
 # M7_WIFI_TOOLS_DIR adds static ARM wpa_supplicant, wpa_cli and iw binaries.
+# M7_AUTOLOAD_DISPLAY=1 loads display/panel modules in the background after the
+# ACM shell is ready; the default keeps the manual module loader.
 # M7_WPA_SUPPLICANT_CONF optionally embeds a WPA configuration from outside
 # this repository; its contents, path and hash never enter the build manifest.
 
@@ -187,10 +189,14 @@ if [ "${M7_WATCHDOG_PET:-0}" = 1 ]; then
 	: > "$initramfs/m7-wdt-pet"
 fi
 # Display and panel drivers are modules so a bad probe cannot stop the first-boot
-# shell: load them by hand with m7-modules-load once the console is up.
+# shell: load them by hand with m7-modules-load once the console is up, or opt in
+# to a background load after the maintenance console is ready.
 if [ -d "$build/modroot" ]; then
 	python3 "$root/tools/m7/modorder.py" "$build/modroot" "$initramfs/lib/modules" msm panel_htc_m7ul
 	install -m 0755 "$root/tools/m7/initramfs/m7-modules-load" "$initramfs/bin/m7-modules-load"
+fi
+if [ "${M7_AUTOLOAD_DISPLAY:-0}" = 1 ]; then
+	: > "$initramfs/m7-autoload-display"
 fi
 printf 'root:x:0:0:root:/root:/bin/sh\n' > "$initramfs/etc/passwd"
 printf 'root:x:0:\n' > "$initramfs/etc/group"
@@ -243,7 +249,7 @@ fi
 
 python3 - "$build" "$root" "$cmdline" "$dtb_name" "$ramdisk_offset" \
 	"${M7_EARLY_REBOOT_MODE:-0}" "${M7_DIAGNOSTIC_REBOOT:-0}" \
-	"${M7_WATCHDOG_PET:-0}" <<'PY'
+	"${M7_WATCHDOG_PET:-0}" "${M7_AUTOLOAD_DISPLAY:-0}" <<'PY'
 import datetime
 import hashlib
 import json
@@ -259,6 +265,7 @@ ramdisk_offset = sys.argv[5]
 early_reboot_mode = sys.argv[6] == "1"
 diagnostic_reboot = sys.argv[7] == "1"
 watchdog_pet = sys.argv[8] == "1"
+autoload_display = sys.argv[9] == "1"
 wifi_tools_path = build / "wifi-tools.json"
 wifi_tools = json.loads(wifi_tools_path.read_text()) if wifi_tools_path.exists() else None
 
@@ -310,6 +317,7 @@ manifest = {
         "early_reboot_mode": early_reboot_mode,
         "diagnostic_reboot": diagnostic_reboot,
         "watchdog_pet": watchdog_pet,
+        "autoload_display": autoload_display,
     },
 }
 if wifi_tools is not None:

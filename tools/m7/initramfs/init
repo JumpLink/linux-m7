@@ -75,6 +75,11 @@ fi
 	echo "M7_DT_MODEL=$(cat /proc/device-tree/model)"
 	echo "M7_DT_COMPATIBLE=$(tr '\0' ' ' < /proc/device-tree/compatible)"
 	echo "M7_UPTIME=$(cut -d' ' -f1 /proc/uptime)"
+	if [ -e /m7-autoload-display ]; then
+		echo "M7_DISPLAY_AUTOLOAD=yes"
+	else
+		echo "M7_DISPLAY_AUTOLOAD=no"
+	fi
 	echo "M7_UDC=$udc"
 	echo "M7_UDC_STATE=$(cat /sys/class/udc/$udc/state 2>/dev/null)"
 	if grep -q mmcblk /proc/partitions; then
@@ -109,6 +114,12 @@ fi
 	echo "M7_READY_END"
 	echo
 } > /dev/ttyGS0 2>&1
+
+# Only an explicitly requested autoload reaches this point. Keep it in the
+# background so the ACM shell remains usable even if a driver probe hangs.
+if [ -e /m7-autoload-display ] && [ -x /bin/m7-modules-load ]; then
+	/bin/m7-modules-load &
+fi
 
 while true; do
 	/bin/busybox sh -l < /dev/ttyGS0 > /dev/ttyGS0 2>&1

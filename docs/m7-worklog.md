@@ -1058,6 +1058,20 @@ font is small on 1080x1920, so `m7_defconfig` now builds Terminus 16x32, which
 `get_default_font()` prefers on this resolution (Probe 124, together with the
 PS_HOLD restart handler that Probe 123 did not contain).
 
+### Probe 124 result: the PS_HOLD restart still ends in download mode
+
+Probe 124 (`988277001`: `POWER_RESET_SYSCON`, the `syscon-reboot` node on
+PS_HOLD `0x800820`, Terminus 16x32) flashed cleanly and booted
+(`7.1.0-g9882770013ec`, ACM shell up). `reboot -f` from the ACM shell ended in
+`05c6:9008` within 3 s and stayed there; no ACM, no HBOOT, no Pstore.
+
+So a PS_HOLD de-assert (PMIC power cycle) is no better than the warm reset
+before it: the boot ROM enters Qualcomm download mode instead of loading HBOOT.
+The watchdog bite is the only reset found that returns to the flashed image
+(`tools/m7/acm/recycle.sh` kills the pet loop). Do not use `reboot` as a bench
+step; keep the recycle trick. The restart handler stays in the tree because it
+is the right mainline description of the hardware, but nothing may depend on it.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

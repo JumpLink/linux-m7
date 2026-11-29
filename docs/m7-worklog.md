@@ -1032,7 +1032,12 @@ The BLT buffer is now one contiguous 6 MiB block from `alloc_contig_pages()`
 IOMMU, so one address is right for both paths. Cold boot: `OVLP_BASE` and
 `DMA_P` source both `0x84000000`; after filling `/dev/fb0` the top third of the
 buffer is `0xFFFFFFFF`, the rest zero; 0 warnings, 0 vblank timeouts, no fault,
-DSI interrupts keep counting. Visual check on the panel is still open.
+DSI interrupts keep counting. Visual check on the panel: the top third of
+the screen is white, the rest black, as filled through `/dev/fb0`. The
+fbdev -> overlay -> BLT -> DMA -> DSI -> panel path works.
+
+The ACM helpers (`put.py`, `ser.py`, `recycle.sh`, `stage.sh`, `run.sh`,
+`pstore.py`, `dload.py`) now live in `tools/m7/acm/`.
 
 ## Current result
 

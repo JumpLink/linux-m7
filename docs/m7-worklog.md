@@ -1072,6 +1072,13 @@ The watchdog bite is the only reset found that returns to the flashed image
 step; keep the recycle trick. The restart handler stays in the tree because it
 is the right mainline description of the hardware, but nothing may depend on it.
 
+### Probe 124: console font
+
+With the Probe 124 modules loaded on a cold boot, fbcon reports `switching to
+colour frame buffer device 67x60`, which is 1080/16 by 1920/32: Terminus 16x32
+is in use. 0 warnings, 0 oopses, 0 vblank timeouts. Five test lines were
+written to `/dev/tty0`; the visual check of the larger text is with the user.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

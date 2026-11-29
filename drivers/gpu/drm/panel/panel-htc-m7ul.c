@@ -34,6 +34,88 @@ struct m7ul_panel {
 	struct i2c_client *pwm_client;
 };
 
+static struct mipi_dsi_device *m7ul_dbg_dsi;
+
+/* Diagnostic: poke the panel over the software DSI DMA path. */
+static void m7ul_dbg_fill(struct mipi_dsi_device *dsi, int mode)
+{
+	const int w = 1080, h = 1920, wc = w * 3;
+	u8 *buf = kmalloc(wc + 1, GFP_KERNEL);
+	int y, x, ret;
+
+	if (!buf)
+		return;
+	ret = mipi_dsi_dcs_set_column_address(dsi, 0, w - 1);
+	ret |= mipi_dsi_dcs_set_page_address(dsi, 0, h - 1);
+	pr_emerg("M7_DCS_FILL addr ret=%d\n", ret);
+	for (y = 0; y < h; y++) {
+		u8 r = 0xff, g = 0xff, b = 0xff;
+
+		if (mode == 5) {
+			r = y < h / 3 ? 0xff : 0;
+			g = y >= h / 3 && y < 2 * h / 3 ? 0xff : 0;
+			b = y >= 2 * h / 3 ? 0xff : 0;
+		}
+		buf[0] = y ? MIPI_DCS_WRITE_MEMORY_CONTINUE : MIPI_DCS_WRITE_MEMORY_START;
+		for (x = 0; x < w; x++) {
+			buf[1 + x * 3] = r;
+			buf[2 + x * 3] = g;
+			buf[3 + x * 3] = b;
+		}
+		ret = mipi_dsi_dcs_write_buffer(dsi, buf, wc + 1);
+		if (ret < 0) {
+			pr_emerg("M7_DCS_FILL line %d ret=%d\n", y, ret);
+			break;
+		}
+	}
+	pr_emerg("M7_DCS_FILL done y=%d\n", y);
+	kfree(buf);
+}
+
+static int m7ul_dbg_set(const char *val, const struct kernel_param *kp)
+{
+	struct mipi_dsi_device *dsi = m7ul_dbg_dsi;
+	u8 pm = 0, pf = 0;
+	int cmd, ret;
+
+	if (!dsi || kstrtoint(val, 0, &cmd))
+		return -EINVAL;
+	switch (cmd) {
+	case 1:
+		ret = mipi_dsi_dcs_get_power_mode(dsi, &pm);
+		pr_emerg("M7_DCS power_mode ret=%d %02x\n", ret, pm);
+		ret = mipi_dsi_dcs_get_pixel_format(dsi, &pf);
+		pr_emerg("M7_DCS pixel_format ret=%d %02x\n", ret, pf);
+		break;
+	case 2:
+		ret = mipi_dsi_dcs_write(dsi, 0x23, NULL, 0);
+		pr_emerg("M7_DCS all_pixels_on ret=%d\n", ret);
+		break;
+	case 3:
+		ret = mipi_dsi_dcs_write(dsi, 0x13, NULL, 0);
+		pr_emerg("M7_DCS normal_mode ret=%d\n", ret);
+		break;
+	case 4:
+		ret = mipi_dsi_dcs_write(dsi, 0x22, NULL, 0);
+		pr_emerg("M7_DCS all_pixels_off ret=%d\n", ret);
+		break;
+	case 5:
+	case 6:
+		m7ul_dbg_fill(dsi, cmd);
+		break;
+	case 7:
+		ret = mipi_dsi_dcs_set_tear_on(dsi, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+		pr_emerg("M7_DCS tear_on ret=%d\n", ret);
+		break;
+	default:
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static const struct kernel_param_ops m7ul_dbg_ops = { .set = m7ul_dbg_set };
+module_param_cb(m7_dcs, &m7ul_dbg_ops, NULL, 0200);
+
 static inline struct m7ul_panel *to_m7ul_panel(struct drm_panel *panel)
 {
 	return container_of(panel, struct m7ul_panel, panel);
@@ -161,6 +243,14 @@ static int m7ul_panel_enable(struct drm_panel *panel)
 	pr_emerg("M7_PANEL_ENABLE_BEGIN\n");
 	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
 	mipi_dsi_msleep(&dsi_ctx, 120);
+
+	/*
+	 * The panel has no valid write window after reset: pixels from the MDP
+	 * command-mode stream (write_memory_start/continue) are dropped until
+	 * the window is set, while the panel still answers every other command.
+	 */
+	mipi_dsi_dcs_set_column_address_multi(&dsi_ctx, 0, 1080 - 1);
+	mipi_dsi_dcs_set_page_address_multi(&dsi_ctx, 0, 1920 - 1);
 
 	/* HTC's minimal panel path still enables the DCS brightness block. */
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x2c);
@@ -304,6 +394,7 @@ static int m7ul_panel_probe(struct mipi_dsi_device *dsi)
 		}
 	}
 	ctx->dsi = dsi;
+	m7ul_dbg_dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, ctx);
 
 	dsi->lanes = 4;

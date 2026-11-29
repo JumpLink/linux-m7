@@ -950,6 +950,34 @@ Until that is understood the sections workaround stays in as a diagnostic
 (`m7_blt_phys`, `m7_blt_map`). The panel is still dark: the backlight is off
 (GPIO 86 low, PWM revision read returns `-6`), so visible output is not proven.
 
+### Probe 124 result: first MDP pixels on the physical panel
+
+The command-mode frames of the MDP now reach the panel; verified by eye.
+
+Isolation steps, in order:
+
+1. Backlight: `BL_HW_EN` (TLMM 86, devmem `0x801564 = 0x2`) plus the vendor
+   PWM IC sequence (`0x50=02 01=09 02=78 05=14 00=04`, then `03=ff`, revision 2
+   at register `0x1f`) turns the backlight on. It is lost on every cold boot.
+2. MDP frames showed white colour noise (the panel's undefined GRAM), with
+   `DMA_P_DONE` firing and no DSI `CMD_MDP_DONE`; `DSI_CMD_DMA_CTRL` low-power
+   bit and `PACK_ALIGN_MSB` made no difference.
+3. A diagnostic `m7_dcs` parameter in `panel-htc-m7ul` talks to the panel over
+   the software DSI DMA path: `get_power_mode` = `0x1c`, `get_pixel_format` =
+   `0x77` (the panel is up); `0x23` (all pixels on) gave no white; a DCS
+   `write_memory_start/continue` fill (1920 long writes) showed red/green/blue
+   thirds. So panel, lanes and backlight were fine; only the MDP stream was lost.
+4. The fill had first set column/page address (`0x2a`/`0x2b`). Kicking the MDP
+   DMA afterwards painted the BLT buffer on the panel (white above the 4 MB
+   chunk, black below). The panel has no valid write window after reset and
+   drops the stream until it gets one.
+
+Fix: `m7ul_panel_enable()` sets column `0..1079` and page `0..1919` before
+display-on. Confirmed from a cold boot without the software fill.
+
+Still open: the GEM-backed BLT buffer, backlight/PWM in the panel driver
+(currently by hand), TE (`0x35`), cleanup of the `m7_*` diagnostics.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

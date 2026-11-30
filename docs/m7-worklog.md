@@ -1091,6 +1091,24 @@ The colour test written through `/dev/fb0` appears exactly as expected
 timeouts, no IOMMU fault. The reserved region replaces the fragile CMA path;
 CMA remains the fallback when no memory-region is present.
 
+### Probe 126 result: background display autoload
+
+Probe 126 (`5015d3abbf66`, `M7_AUTOLOAD_DISPLAY=1`) flashed and booted. The
+initramfs reported the autoload request, started `m7-modules-load` in the
+background after `M7_READY`, and `/dev/fb0` existed without a manual
+`stage.sh`. A corrected late host probe reports `M7_DISPLAY_PRESENT=yes`,
+`M7_DISPLAY_AUTOLOAD=yes`, framebuffer size `1080,1920`, and
+`M7_WLAN_PRESENT=yes` (interface state `down`, as before association).
+
+The first Probe 126 bench capture was invalid: a USB switch assigned
+`/dev/ttyACM0` to an NVIDIA/Tegra device while the M7 was `/dev/ttyACM1`.
+The runner chose the newest ACM node and captured the wrong shell. No flash
+or reboot was sent to that device; only read-only probe commands reached it.
+The ACM helpers now select the M7 by udev (`Gadget_Serial_v2.4` plus
+`_with_ci_hdrc_msm_`), reject ambiguous matches, and verify
+`HTC One M7 (m7ul)` from `/proc/device-tree/model` before shell commands.
+The late probe also supports `--require-display` / `M7_REQUIRE_DISPLAY=1`.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

@@ -92,11 +92,13 @@ between 14.03 and 16.14 seconds in both runs. Probe 129 captures dmesg only
 after the required host probe passes, records 30 firmware-write addresses and
 reaches WLAN at 14.515496 seconds. Its complete late probe reports WLAN, display,
 autoload, framebuffer size `1080,1920` and a configured UDC. The panel prompt
-remains visible while ACM commands run after the panel shell is reloaded. The
-follow-up image moves per-packet WLAN details to `pr_debug` and rate-limits the
-control-response summary to avoid console flooding. Audio, Bluetooth, modem and
-cameras remain separate milestones. The camera has no mainline APQ8064 driver
-and is a separate long-term project.
+remains visible while ACM commands run after the panel shell is reloaded. Probe
+130 moves per-packet WLAN details to `pr_debug` and rate-limits the
+control-response summary, reducing its dmesg from 895 to 500 lines. WLAN attaches
+at 11.063658 seconds and the complete late probe remains green. Four unchanged
+watchdog recycles attach between 11.077489 and 11.136205 seconds. Audio,
+Bluetooth, modem and cameras remain separate milestones. The camera has no
+mainline APQ8064 driver and is a separate long-term project.
 
 The full history, current result and upstream candidates are recorded in
 [`docs/m7-worklog.md`](docs/m7-worklog.md),

@@ -1642,8 +1642,9 @@ The complete late host probe at uptime 16.13 reported `M7_WLAN_PRESENT=yes`,
 and UDC state `configured`. A hands-free watchdog recycle of the unchanged image
 produced the same result at uptime 16.14. Late dmesg shows `net_attach ret=0` at
 15.760188, `bus_start_ready` at 15.767636 and `attach_done err=0` at 15.775073.
-The ACM close was clean in both runs. Trace flooding is therefore not the cause
-of the earlier 143-second WLAN absence.
+The ACM close was clean in both runs. Trace flooding did not recur in these two
+boots, so the earlier 143-second WLAN absence remains unexplained rather than
+ruled out.
 
 The physical panel first showed late WLAN logs and a cursor. Live process
 inspection found the panel shell alive on `/dev/tty0` and the ACM shell on
@@ -1696,7 +1697,7 @@ The WLAN control-path diagnostics still emit 380 lines for 76 control packets.
 They are useful for this run but must be narrowed before the next image because
 they add avoidable console traffic and can obscure a delayed attach.
 
-### 2026-11-30: Prepare Probe 130 with bounded failure evidence
+### 2026-11-30: Probe 130 validates bounded WLAN traces
 
 Commit `93e488644` moves the four per-packet transmit/wait details to `pr_debug`
 and rate-limits the control-response summary. Firmware, NVRAM, CR4, attach and
@@ -1708,9 +1709,42 @@ never passes, `capture_serial.py` now requests dmesg near the deadline and allow
 a bounded final drain. Accepted runs still request dmesg immediately after the
 complete live probe. A pseudo-terminal regression covers the failed path.
 
+Probe 130 built from clean commit `b40925f85073dda19a9ddfaa24eac059181d9ddc`,
+release `7.1.0-gb40925f85073`. Its 15,562,752-byte `boot.img` has SHA-256
+`e737a6b3bf3dde07cbb497a492adf5f23a31a7cb1eaf004c0fead7f1a9ca3c73`.
+The lease-protected run from 14:02:18 to 14:06:33 UTC wrote only `boot`, verified
+`product: m7_ul` and rebooted successfully.
+
+The complete late host probe at uptime 11.20 reported WLAN and display present,
+display autoload enabled, framebuffer size `1080,1920` and UDC state
+`configured`. The single dmesg block contains 500 lines through 11.070663 s.
+The control summary is bounded to 10 lines, and the CMD53 filter records 20
+firmware writes. Firmware completes at 9.664443 s, p6 NVRAM at 9.681659 s and
+`attach_done` at 11.063658 s. The ACM close was clean.
+
+Eight consecutive capture-plus-`dmesg` runs at uptimes 336.79 through 397.52
+seconds each passed the late host probe, captured dmesg, closed the ACM TTY and
+passed an immediately reopened minimal ACM command. A hands-free watchdog
+recycle of the unchanged image reached a complete late probe at uptime 11.20;
+its 505-line dmesg retains 20 CMD53 writes and 10 rate-limited control summaries.
+Firmware completed at 9.712659 s and `attach_done` at 11.107872 s. The rare
+143-second WLAN delay did not reproduce.
+
+Three further unchanged watchdog recycles completed late probes at 11.22, 11.20
+and 11.97 seconds. Their dmesg blocks contain 513, 508 and 516 lines, each with
+20 CMD53 writes and 10 rate-limited control summaries. `attach_done` occurs at
+11.077489, 11.087521 and 11.136205 seconds. All ACM closes are clean.
+
+The retained Probe 127 block contains 1,579 lines from 104.028324 to
+115.852479 s, about 134 lines per second. Its 126,314 bytes over 11.824 seconds
+are close to the 115200-baud serial link's usable throughput. Three trace lines
+per 32-byte SDIO write could therefore synchronously saturate the console and
+stall firmware upload. Probe 130 removes that amplifier; the trigger for the
+original PIO-fallback trace storm remains unproven.
+
 All 166 Python tests, Python compilation, `git diff --check` and strict
-checkpatch for the changed lines pass. Probe 130 will build these changes from a
-clean commit and repeat the lease-protected boot-only flash.
+checkpatch for the changed lines pass. The signed commits are pushed to
+`origin/m7`.
 
 See also:
 

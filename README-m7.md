@@ -407,6 +407,9 @@ overlapping ramdisk address, so it did not isolate SMP correctly.
 - `tools/m7/readmem.c`: exact `_llseek` reader used by the recovery dump
 - `tools/m7/parse_pstore.py`: Ramoops decoder with synthetic tests
 - `tools/m7/patch_zimage_early_reboot.py`: pre-decompression recovery marker
+- `tools/m7/netroot/`: rootfs image, unfs3 export and volume helpers
+- `tools/m7/rootmount.c`: static `mount(2)` helper for the network root
+- `docs/m7-netroot.md`: build, serve and boot a Debian root over USB
 - `docs/m7-vendor-analysis.md`: reproducible HTC/LineageOS evidence ledger
 - `Documentation/devicetree/bindings/arm/qcom.yaml`: board compatible
 

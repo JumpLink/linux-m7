@@ -1,0 +1,249 @@
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BUILD = (ROOT / "tools/m7/build.sh").read_text()
+INIT = (ROOT / "tools/m7/initramfs/init").read_text()
+EXPORT = (ROOT / "tools/m7/netroot/export.sh").read_text()
+ROOTFS_SH = (ROOT / "tools/m7/netroot/rootfs.sh").read_text()
+
+
+def function(title, end="\n}\n"):
+    start = INIT.index(title)
+    return INIT[start:INIT.index(end, start) + len(end)]
+
+
+class NetrootGadgetTest(unittest.TestCase):
+    def test_ncm_is_opt_in_and_acm_stays_first(self):
+        self.assertIn("if [ -e /m7-netroot ]; then", INIT)
+        acm = INIT.index('ln -s "$gadget/functions/acm.usb0"')
+        ncm = INIT.index('ln -s "$gadget/functions/ncm.usb0"')
+        self.assertLess(acm, ncm)
+
+    def test_composite_gadget_replaces_the_builtin_one(self):
+        # g_serial used to own the only UDC as a built-in driver, so the
+        # composite gadget could never bind. It has to stay a module.
+        defconfig = (ROOT / "arch/arm/configs/m7_defconfig").read_text()
+        self.assertIn("CONFIG_USB_G_SERIAL=m\n", defconfig)
+        self.assertNotIn("CONFIG_USB_G_SERIAL=y\n", defconfig)
+        self.assertIn('if [ ! -e /dev/ttyGS0 ]; then', INIT)
+        self.assertIn("if ! create_gadget; then", INIT)
+
+    def test_gadget_failure_still_leaves_a_console(self):
+        start = INIT.index("if ! create_gadget; then")
+        fallback = INIT[start:INIT.index("\n\tfi\n", start)]
+        self.assertIn("/bin/m7-modules-load g_serial", fallback)
+
+    def test_module_load_can_stop_at_g_serial(self):
+        build = BUILD
+        self.assertIn("module_roots=(msm panel_htc_m7ul)", build)
+        self.assertIn("module_roots+=(g_serial)", build)
+        self.assertIn("CONFIG_USB_G_SERIAL=m", build)
+
+    def test_gadget_keeps_the_console_identity(self):
+        # The host tooling finds the console by these descriptors; adding a
+        # function must not change them.
+        self.assertIn(
+            'echo "Linux $(uname -r) with ci_hdrc_msm" > "$gadget/strings/0x409/manufacturer"',
+            INIT,
+        )
+        self.assertIn(
+            'echo "Gadget Serial v2.4" > "$gadget/strings/0x409/product"', INIT
+        )
+        self.assertIn('echo 0x0525 > "$gadget/idVendor"', INIT)
+        self.assertIn('echo 0xa4a7 > "$gadget/idProduct"', INIT)
+
+
+class NetrootProbeTest(unittest.TestCase):
+    def test_probe_reports_inside_the_ready_banner(self):
+        # The host capture only reads key=value lines between M7_READY_BEGIN
+        # and M7_READY_END, so the network-root evidence has to live there.
+        begin = INIT.index('echo "M7_READY_BEGIN"')
+        probe = INIT.index("\tnetroot_probe\n")
+        end = INIT.index('echo "M7_READY_END"')
+        self.assertLess(begin, probe)
+        self.assertLess(probe, end)
+
+    def test_probe_is_inert_without_the_marker(self):
+        self.assertIn("[ -e /m7-netroot ] || return 0", INIT)
+
+    def test_mount_uses_the_helper_and_the_configured_coordinates(self):
+        self.assertIn('/bin/m7-rootmount "$M7_NFSROOT" /newroot "$M7_NFSOPTS"', INIT)
+        self.assertIn('ip addr add "$M7_USB_IP" dev usb0', INIT)
+        self.assertIn('echo "M7_NETROOT_CARRIER=', INIT)
+        self.assertIn('echo "M7_NETROOT_CHROOT=$?"', INIT)
+
+    def test_the_probe_touches_no_framebuffer_and_reports_status_not_text(self):
+        # A write to /dev/fb0 is visible on the physical panel; the probe only
+        # tests for the node. The chroot's stdout lands on whatever console the
+        # panel shell opens, so evidence has to be the exit status, or the
+        # capture interleaves and truncates the banner.
+        probe = function("netroot_probe() {")
+        self.assertNotRegex(probe, r"(dd|cat|echo).*>\s*/dev/fb0")
+        self.assertIn("M7_NETROOT_READ=$?", probe)
+        # The chroot's output must not reach the console the panel shell opens.
+        self.assertRegex(probe, r"chroot /newroot /lib/systemd/systemd[^\n]*>")
+
+    def test_a_failed_export_keeps_the_maintenance_shell(self):
+        probe = function("netroot_probe() {")
+        self.assertIn('echo "M7_NETROOT_MOUNT=fail"', probe)
+        self.assertIn("return 1", probe)
+        # No bare "exit": the shell has to survive a failed export. Only
+        # switch_root, outside this function, may leave the initramfs.
+        self.assertNotRegex(probe, r"(^|[^_[:alnum:]])exit([^_[:alnum:]]|$)")
+
+    def test_switch_root_needs_its_own_opt_in(self):
+        # The handover is the only path that leaves the initramfs for the rootfs.
+        opt_in = INIT.index("[ ! -e /m7-netroot-switch ]")
+        switch = INIT.index("exec switch_root /newroot /sbin/init")
+        self.assertLess(opt_in, switch)
+
+    def test_the_handover_is_a_second_independent_opt_in(self):
+        # 132 and 133 had BOOT=1 and rebooted in a loop before printing a
+        # single M7_SWITCH_* line, so mounting must not imply handing over.
+        self.assertIn("[ ! -e /m7-netroot-switch ]", INIT)
+        self.assertIn('echo "M7_NETROOT_SWITCH=no"', INIT)
+        self.assertIn(': > "$initramfs/m7-netroot-switch"', BUILD)
+        self.assertIn('"netroot_switch": netroot_switch if netroot else False,', BUILD)
+        mount = INIT.index('echo "M7_NETROOT_MOUNT=ok"')
+        opt_in = INIT.index("[ ! -e /m7-netroot-switch ]")
+        self.assertLess(mount, opt_in)
+
+    def test_handover_installs_the_systemd_wrapper(self):
+        # switch_root execs /sbin/init with argv[0]="/sbin/init"; systemd 257
+        # skips that non-option argument and dies with "required argument
+        # missing". The wrapper passes --system explicitly.
+        self.assertIn("mv /newroot/sbin/init /newroot/sbin/init.real", INIT)
+        self.assertIn("exec /lib/systemd/systemd --system", INIT)
+        wrapper = INIT.index("mv /newroot/sbin/init")
+        switch = INIT.index("exec switch_root /newroot /sbin/init")
+        self.assertLess(wrapper, switch)
+
+    def test_handover_waits_for_the_complete_banner(self):
+        # A switch before M7_READY_END would leave the host without evidence
+        # of what the probe mounted.
+        end = INIT.index('echo "M7_READY_END"')
+        switch = INIT.index("exec switch_root /newroot /sbin/init")
+        self.assertLess(end, switch)
+        self.assertIn('if [ "${netroot_switch:-0}" = 1 ]; then', INIT)
+        self.assertIn("\tnetroot_switch=1\n", INIT)
+
+    def test_modules_load_before_the_handover(self):
+        # The panel driver only exists in the initramfs, so it has to be
+        # loaded while PID 1 still runs from there.
+        load = INIT.index("/bin/m7-modules-load\n")
+        switch = INIT.index("exec switch_root")
+        self.assertLess(load, switch)
+
+
+class NetrootBuildTest(unittest.TestCase):
+    def test_netroot_is_opt_in(self):
+        self.assertIn('if [ "${M7_NETROOT:-0}" = 1 ]; then', BUILD)
+        self.assertIn('> "$initramfs/m7-netroot"', BUILD)
+        self.assertIn('if [ "${M7_NETROOT_BOOT:-0}" = 1 ]; then', BUILD)
+        self.assertIn(': > "$initramfs/m7-netroot-boot"', BUILD)
+
+    def test_helper_is_built_installed_and_hashed(self):
+        self.assertIn("$root/tools/m7/rootmount.c", BUILD)
+        self.assertIn(
+            'install -m 0755 "$build/m7-rootmount" "$initramfs/bin/m7-rootmount"',
+            BUILD,
+        )
+        self.assertIn('"rootmount_sha256": digest(build / "m7-rootmount")', BUILD)
+
+    def test_manifest_records_the_export(self):
+        self.assertIn('"netroot": netroot,', BUILD)
+        self.assertIn('"netroot_boot": netroot_boot,', BUILD)
+        self.assertIn('"nfsroot": nfsroot if netroot else None,', BUILD)
+
+    def test_the_mount_options_carry_the_server_address(self):
+        # The kernel NFS client resolves no names: mount(2) with text options
+        # fails with EINVAL until addr= names the server. That is the job
+        # mount.nfs does for a normal mount, so the build does it here.
+        self.assertIn('case ",$nfsopts," in', BUILD)
+        self.assertIn('*) nfsopts="addr=${nfsroot%%:*},$nfsopts" ;;', BUILD)
+        self.assertIn('"nfsopts": nfsopts if netroot else None,', BUILD)
+        self.assertIn('"${nfsopts:-}"', BUILD)
+
+    def test_initramfs_carries_the_tools_the_probe_needs(self):
+        for applet in ("sed", "awk", "dd", "umount", "chroot", "tail"):
+            self.assertIn(applet, BUILD.split("for applet in ")[1].split("; do")[0])
+
+    def test_defaults_match_the_host_side(self):
+        for needle in ("10.7.0.1:/export", "10.7.0.2/24", "port=20490", "mountport=20048"):
+            self.assertIn(needle, BUILD)
+        # The manifest must record the value that reached the image, not an
+        # empty string when the caller relied on the default.
+        self.assertIn('"${nfsroot:-}"', BUILD)
+        self.assertIn("nfsroot=${M7_NFSROOT:-10.7.0.1:/export}", BUILD)
+        self.assertIn("M7_USB_HOST_IP:-10.7.0.1", EXPORT)
+        self.assertIn("M7_NFS_PORT:-20490", EXPORT)
+        self.assertIn("M7_NFS_MOUNT_PORT:-20048", EXPORT)
+
+
+class NetrootExportTest(unittest.TestCase):
+    def test_server_never_needs_root_on_the_host(self):
+        self.assertNotIn("sudo", EXPORT)
+        self.assertNotIn("--privileged", EXPORT)
+
+    def test_export_allows_unprivileged_source_ports(self):
+        self.assertIn("(rw,no_root_squash,insecure)", EXPORT)
+
+    def test_portmapper_is_off_and_the_bind_address_is_the_usb_link(self):
+        self.assertIn('-t -p -l "$host_ip"', EXPORT)
+
+    def test_netdev_is_found_by_gadget_identity_not_by_name(self):
+        self.assertIn("ID_MODEL=//p", EXPORT)
+        self.assertIn("Gadget_Serial_v2.4", EXPORT)
+
+    def test_volume_helpers_stay_inside_the_user_namespace(self):
+        self.assertIn('podman run --rm -v "$volume:/rootfs"', ROOTFS_SH)
+
+
+class NetrootCheckTest(unittest.TestCase):
+    def test_check_uses_the_same_defaults_as_the_export(self):
+        check = (ROOT / "tools/m7/netroot/check.py").read_text()
+        for needle in ("20048", "20490", "/export"):
+            self.assertIn(needle, check)
+        self.assertIn("M7_NFS_PORT:-20490", EXPORT)
+        self.assertIn("M7_NFS_MOUNT_PORT:-20048", EXPORT)
+
+    def test_check_is_pure_python_and_needs_no_privileges(self):
+        check = (ROOT / "tools/m7/netroot/check.py").read_text()
+        self.assertTrue(check.startswith("#!/usr/bin/env python3"))
+        self.assertNotIn("subprocess", check)
+        self.assertNotIn("sudo", check)
+
+
+class NetrootConfigParseTest(unittest.TestCase):
+    def test_config_file_round_trips(self):
+        script = function("netroot_read_config() {")
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "m7-netroot"
+            path.write_text(
+                "root 10.7.0.1:/export\n"
+                "opts vers=3,tcp,nolock\n"
+                "ip 10.7.0.2/24\n"
+            )
+            replaced = script.replace("/m7-netroot", str(path))
+            out = subprocess.run(
+                [
+                    "/bin/sh",
+                    "-c",
+                    replaced
+                    + "\nnetroot_read_config\n"
+                    + 'echo "$M7_NFSROOT|$M7_NFSOPTS|$M7_USB_IP"',
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        self.assertEqual(
+            out.strip(), "10.7.0.1:/export|vers=3,tcp,nolock|10.7.0.2/24"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -31,24 +31,46 @@ mount -t devpts devpts /dev/pts
 
 hostname m7
 
-# A built-in g_serial gadget may already own the UDC. Otherwise create ACM.
+# The defconfig used to build g_serial in, which then owned the only UDC and
+# made a second function impossible. It is a module now: the composite gadget
+# below is the console, and g_serial stays the emergency fallback.
 udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
 if [ -z "$udc" ]; then
 	echo "m7-init: no USB device controller found" > /dev/console
 	exec /bin/busybox sh
 fi
 
-if [ ! -e /dev/ttyGS0 ]; then
+create_gadget() {
 	gadget=/config/usb_gadget/m7
-	mkdir -p "$gadget"
-	echo 0x18d1 > "$gadget/idVendor"
-	echo 0x4ee7 > "$gadget/idProduct"
-	mkdir -p "$gadget/strings/0x409"
-	echo "HTC" > "$gadget/strings/0x409/manufacturer"
-	echo "HTC One M7" > "$gadget/strings/0x409/product"
-	mkdir -p "$gadget/functions/acm.usb0" "$gadget/configs/c.1"
-	ln -s "$gadget/functions/acm.usb0" "$gadget/configs/c.1/acm.usb0"
-	echo "$udc" > "$gadget/UDC"
+	mkdir -p "$gadget" || return 1
+	# Keep the descriptor identity of the kernel's g_serial gadget: the host
+	# tooling recognises the console by this manufacturer/product pair, so only
+	# the function list changes when the network root is on.
+	echo 0x0525 > "$gadget/idVendor" || return 1
+	echo 0xa4a7 > "$gadget/idProduct" || return 1
+	mkdir -p "$gadget/strings/0x409" || return 1
+	echo "Linux $(uname -r) with ci_hdrc_msm" > "$gadget/strings/0x409/manufacturer" || return 1
+	echo "Gadget Serial v2.4" > "$gadget/strings/0x409/product" || return 1
+	mkdir -p "$gadget/functions/acm.usb0" "$gadget/configs/c.1/strings/0x409" || return 1
+	echo "M7 console" > "$gadget/configs/c.1/strings/0x409/configuration" || return 1
+	# ACM stays first: the host side then keeps interface 0 and the same tty
+	# identity, whether or not NCM is part of the configuration.
+	ln -s "$gadget/functions/acm.usb0" "$gadget/configs/c.1/acm.usb0" || return 1
+	if [ -e /m7-netroot ]; then
+		mkdir -p "$gadget/functions/ncm.usb0" || return 1
+		ln -s "$gadget/functions/ncm.usb0" "$gadget/configs/c.1/ncm.usb0" || return 1
+	fi
+	echo "$udc" > "$gadget/UDC" || return 1
+}
+
+if [ ! -e /dev/ttyGS0 ]; then
+	if ! create_gadget; then
+		# Without a console this port cannot be debugged over USB at all, so
+		# fall back to the one-function legacy gadget the defconfig still ships.
+		echo "m7-init: composite gadget failed, falling back to g_serial" > /dev/console
+		rm -rf /config/usb_gadget/m7
+		[ -x /bin/m7-modules-load ] && /bin/m7-modules-load g_serial
+	fi
 fi
 
 # Wait for the gadget to enumerate, then replay the kernel log and open a shell.
@@ -66,10 +88,113 @@ if [ ! -e /dev/ttyGS0 ] && [ -e /m7-diag-reboot ]; then
 	reboot -f
 fi
 
+# A network root is opt-in per image. PID 1 stays in the initramfs until the
+# export answers, so a missing or slow server only delays boot and never costs
+# the maintenance shell.
+netroot_read_config() {
+	M7_NFSROOT=
+	M7_NFSOPTS=
+	M7_USB_IP=
+	while read -r key value; do
+		case "$key" in
+		root) M7_NFSROOT=$value ;;
+		opts) M7_NFSOPTS=$value ;;
+		ip) M7_USB_IP=$value ;;
+		esac
+	done < /m7-netroot
+}
+
+netroot_probe() {
+	[ -e /m7-netroot ] || return 0
+	netroot_read_config
+	[ -n "$M7_NFSROOT" ] || return 0
+	echo "M7_NETROOT_BEGIN"
+	echo "M7_NETROOT_ROOT=$M7_NFSROOT"
+	echo "M7_NETROOT_OPTS=$M7_NFSOPTS"
+	i=0
+	while [ ! -d /sys/class/net/usb0 ] && [ "$i" -lt 100 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	if [ ! -d /sys/class/net/usb0 ]; then
+		echo "M7_NETROOT_USB0=no"
+		echo "M7_NETROOT_END"
+		return 1
+	fi
+	echo "M7_NETROOT_USB0=yes"
+	ip link set usb0 up
+	ip addr flush dev usb0 2>/dev/null
+	ip addr add "$M7_USB_IP" dev usb0
+	echo "M7_NETROOT_ADDR=$(ip -o -4 addr show dev usb0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\/[0-9]*\).*/\1/p')"
+	i=0
+	while [ "$(cat /sys/class/net/usb0/carrier 2>/dev/null)" != 1 ] && [ "$i" -lt 100 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	echo "M7_NETROOT_CARRIER=$(cat /sys/class/net/usb0/carrier 2>/dev/null)"
+	mkdir -p /newroot
+	i=0
+	while [ "$i" -lt 15 ]; do
+		if /bin/m7-rootmount "$M7_NFSROOT" /newroot "$M7_NFSOPTS"; then
+			break
+		fi
+		i=$((i + 1))
+		sleep 1
+	done
+	if [ "$i" -ge 15 ]; then
+		echo "M7_NETROOT_MOUNT=fail"
+		echo "M7_NETROOT_END"
+		return 1
+	fi
+	echo "M7_NETROOT_MOUNT=ok"
+	echo "M7_NETROOT_OSRELEASE=$(head -n 1 /newroot/etc/os-release 2>/dev/null)"
+	if [ -x /newroot/sbin/init ]; then
+		echo "M7_NETROOT_INIT=yes"
+	else
+		echo "M7_NETROOT_INIT=no"
+	fi
+	dd if=/newroot/usr/lib/arm-linux-gnueabihf/libc.so.6 of=/dev/null \
+		bs=65536 2>/dev/null
+	echo "M7_NETROOT_READ=$?"
+	# 132/133 rebooted in a loop before printing one M7_SWITCH_* line. The
+	# pstore showed PID 1 dying with "required argument missing": /sbin/init
+	# is a symlink, so execve("/sbin/init") gives argv[0] the same string and
+	# systemd 257's getopt() skips it as a non-option argument. Run the real
+	# binary by its own path instead, which does start (systemd 257), and keep
+	# PID 1 alive so a failure costs a log line instead of the boot.
+	chroot /newroot /lib/systemd/systemd --version 2>&1 | head -n 1 \
+		> /newroot/var/log/m7-init-version.txt
+	echo "M7_NETROOT_CHROOT=$?"
+	if [ ! -e /m7-netroot-switch ]; then
+		echo "M7_NETROOT_SWITCH=no"
+		echo "M7_NETROOT_END"
+		return 0
+	fi
+	# The display and panel drivers are modules and only the initramfs carries
+	# them, so they have to be loaded while PID 1 still runs here.
+	if [ -x /bin/m7-modules-load ]; then
+		/bin/m7-modules-load
+	fi
+	i=0
+	while [ ! -e /dev/fb0 ] && [ "$i" -lt 200 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	echo "M7_NETROOT_FB0=$([ -e /dev/fb0 ] && echo yes || echo no)"
+	echo "M7_NETROOT_SWITCH=yes"
+	echo "M7_NETROOT_END"
+	# The handover happens after the banner, so the host capture sees a
+	# complete probe and PID 1 leaves the initramfs only once it was reported.
+	netroot_switch=1
+}
+
 {
 	echo
 	echo "HTC One M7, mainline Linux"
 	echo "M7_READY_BEGIN"
+	# Inside the banner so the host capture parses the network-root evidence
+	# together with the rest of the probe.
+	netroot_probe
 	echo "M7_KERNEL=$(uname -r)"
 	echo "M7_CMDLINE=$(cat /proc/cmdline)"
 	echo "M7_DT_MODEL=$(cat /proc/device-tree/model)"
@@ -114,6 +239,33 @@ fi
 	echo "M7_READY_END"
 	echo
 } > /dev/ttyGS0 2>&1
+
+# The mounted root is already reported, so the handover cannot hide a failure
+# in the probe. Everything below only runs when the banner said SWITCH=yes.
+if [ "${netroot_switch:-0}" = 1 ]; then
+	# PID 1 is about to disappear, and with panic=5 the next line may reboot
+	# before the banner is even read. Say the steps out loud: 132 looped 17
+	# times and left nothing else to read.
+	echo "M7_SWITCH_BEGIN"
+	echo "M7_SWITCH_PROC=$(mount --move /proc /newroot/proc 2>&1; echo $?)"
+	echo "M7_SWITCH_SYS=$(mount --move /sys /newroot/sys 2>&1; echo $?)"
+	echo "M7_SWITCH_DEV=$(mount --move /dev /newroot/dev 2>&1; echo $?)"
+	echo "M7_SWITCH_INIT=$(ls -l /newroot/sbin/init 2>&1 | tr '\n' ' ')"
+	echo "M7_SWITCH_ROOT=$(ls /newroot 2>&1 | tr '\n' ' ')"
+	echo "M7_SWITCH_END"
+	# switch_root execs /sbin/init with argv[0]="/sbin/init". systemd 257's
+	# getopt() skips that non-option argument and exits with "required argument
+	# missing" (pstore, probes 132/133). A wrapper that execs the real binary
+	# with --system gives it the argument it needs; the rootfs stays untouched.
+	if [ -x /newroot/lib/systemd/systemd ]; then
+		mv /newroot/sbin/init /newroot/sbin/init.real
+		printf '#!/bin/sh\nexec /lib/systemd/systemd --system "$@"\n' \
+			> /newroot/sbin/init
+		chmod 0755 /newroot/sbin/init
+		echo "M7_SWITCH_WRAPPER=$(ls -l /newroot/sbin/init | tr '\n' ' ')"
+	fi
+	exec switch_root /newroot /sbin/init
+fi
 
 # Only an explicitly requested autoload reaches this point. Keep it in the
 # background so the ACM shell remains usable even if a driver probe hangs.

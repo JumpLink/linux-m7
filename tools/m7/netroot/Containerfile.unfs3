@@ -1,0 +1,16 @@
+FROM docker.io/library/fedora:45
+
+RUN dnf -y install gcc make autoconf automake libtool flex bison \
+      libtirpc-devel rpcgen pkgconf-pkg-config git \
+ && dnf clean all
+
+# unfs3 is the only NFS server that can serve a rootfs with per-request uid
+# switching without root on the host: inside a rootless container it is uid 0
+# of its own user namespace and therefore allowed to seteuid.
+RUN git clone --depth 1 https://github.com/unfs3/unfs3.git /src/unfs3 \
+ && cd /src/unfs3 \
+ && ./bootstrap \
+ && ./configure --prefix=/usr \
+ && make -j"$(nproc)" \
+ && make install \
+ && rm -rf /src

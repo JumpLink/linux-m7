@@ -9,6 +9,8 @@ set -euo pipefail
 # M7_WIFI_TOOLS_DIR adds static ARM wpa_supplicant, wpa_cli and iw binaries.
 # M7_AUTOLOAD_DISPLAY=1 loads display/panel modules in the background after the
 # ACM shell is ready; the default keeps the manual module loader.
+# M7_NETROOT=1 adds the USB NCM function and the network-root coordinates;
+# M7_NETROOT_BOOT=1 additionally hands PID 1 over to that root once it answers.
 # M7_WPA_SUPPLICANT_CONF optionally embeds a WPA configuration from outside
 # this repository; its contents, path and hash never enter the build manifest.
 
@@ -90,6 +92,9 @@ if [ "${SKIP_READER_BUILD:-0}" != 1 ]; then
 	"$cross"gcc -marm -nostdlib -static -O2 -Wall -Wextra \
 		-fno-builtin -fno-stack-protector -Wl,-e,_start \
 		-o "$build/m7-kexec" "$root/tools/m7/kexec_load.c"
+	"$cross"gcc -marm -nostdlib -static -O2 -Wall -Wextra \
+		-fno-builtin -fno-stack-protector -Wl,-e,_start \
+		-o "$build/m7-rootmount" "$root/tools/m7/rootmount.c"
 else
 	[ -x "$build/readmem" ] || {
 		echo "missing prebuilt ARM reader: $build/readmem" >&2
@@ -101,6 +106,10 @@ else
 	}
 	[ -x "$build/m7-kexec" ] || {
 		echo "missing prebuilt ARM kexec loader: $build/m7-kexec" >&2
+		exit 1
+	}
+	[ -x "$build/m7-rootmount" ] || {
+		echo "missing prebuilt ARM root mount helper: $build/m7-rootmount" >&2
 		exit 1
 	}
 fi
@@ -157,7 +166,7 @@ initramfs=$build/initramfs
 rm -rf "$initramfs"
 mkdir -p "$initramfs"/{bin,sbin,dev,proc,sys,config,run,tmp,root,usr/bin,etc}
 cp "$busybox" "$initramfs/bin/busybox"
-for applet in sh mount mkdir ls head sleep ln echo cat uname dmesg hostname poweroff reboot grep tr cut ip ifconfig route udhcpc ping wget nc insmod lsmod rmmod; do
+for applet in sh mount mkdir ls head tail sleep ln echo cat uname dmesg hostname poweroff reboot grep tr cut sed awk ip ifconfig route udhcpc ping wget nc insmod lsmod rmmod dd umount chroot; do
 	ln -s busybox "$initramfs/bin/$applet"
 done
 
@@ -182,6 +191,7 @@ chmod 0755 "$initramfs/usr/share/udhcpc/default.script"
 install -m 0755 "$root/tools/m7/initramfs/init" "$initramfs/init"
 install -m 0755 "$build/reboot-bootloader" "$initramfs/bin/reboot-bootloader"
 install -m 0755 "$build/m7-kexec" "$initramfs/bin/m7-kexec"
+install -m 0755 "$build/m7-rootmount" "$initramfs/bin/m7-rootmount"
 if [ "${M7_DIAGNOSTIC_REBOOT:-0}" = 1 ]; then
 	: > "$initramfs/m7-diag-reboot"
 fi
@@ -192,11 +202,45 @@ fi
 # shell: load them by hand with m7-modules-load once the console is up, or opt in
 # to a background load after the maintenance console is ready.
 if [ -d "$build/modroot" ]; then
-	python3 "$root/tools/m7/modorder.py" "$build/modroot" "$initramfs/lib/modules" msm panel_htc_m7ul
+	# The gadget modules are only there for the g_serial emergency fallback;
+	# they are requested per config so an image built from a defconfig that
+	# still links g_serial in does not fail here.
+	module_roots=(msm panel_htc_m7ul)
+	if grep -q '^CONFIG_USB_G_SERIAL=m$' "$build/.config"; then
+		module_roots+=(g_serial)
+	fi
+	python3 "$root/tools/m7/modorder.py" "$build/modroot" "$initramfs/lib/modules" "${module_roots[@]}"
 	install -m 0755 "$root/tools/m7/initramfs/m7-modules-load" "$initramfs/bin/m7-modules-load"
 fi
 if [ "${M7_AUTOLOAD_DISPLAY:-0}" = 1 ]; then
 	: > "$initramfs/m7-autoload-display"
+fi
+# A network root is opt-in: the image carries the export coordinates and the
+# phone address, the initramfs decides at boot whether the export answers.
+if [ "${M7_NETROOT:-0}" = 1 ]; then
+	# One source for the marker file and the build manifest: a default that
+	# only reaches the image would leave the manifest lying about the export.
+	nfsroot=${M7_NFSROOT:-10.7.0.1:/export}
+	nfsopts=${M7_NFSOPTS:-vers=3,tcp,port=20490,mountport=20048,nolock,rsize=32768,wsize=32768,hard,timeo=50,retrans=2}
+	usb_ip=${M7_USB_IP:-10.7.0.2/24}
+	# mount.nfs resolves the server and passes addr=; the kernel resolves
+	# nothing on its own and rejects text options without a server address
+	# ("mount program didn't pass remote address", EINVAL).
+	case ",$nfsopts," in
+	*,addr=*) ;;
+	*) nfsopts="addr=${nfsroot%%:*},$nfsopts" ;;
+	esac
+	printf 'root %s\nopts %s\nip %s\n' \
+		"$nfsroot" "$nfsopts" "$usb_ip" > "$initramfs/m7-netroot"
+	if [ "${M7_NETROOT_BOOT:-0}" = 1 ]; then
+		: > "$initramfs/m7-netroot-boot"
+	fi
+	# The switch_root is a second, independent opt-in. 132/133 had BOOT=1 and
+	# still rebooted in a loop before a single handover line was printed, so a
+	# test image can mount and prove the export without risking the loop.
+	if [ "${M7_NETROOT_SWITCH:-0}" = 1 ]; then
+		: > "$initramfs/m7-netroot-switch"
+	fi
 fi
 printf 'root:x:0:0:root:/root:/bin/sh\n' > "$initramfs/etc/passwd"
 printf 'root:x:0:\n' > "$initramfs/etc/group"
@@ -242,14 +286,16 @@ mkbootimg \
 	--cmdline "$cmdline" \
 	--output "$build/boot.img"
 
-sha256sum "$build/boot.img" "$build/zImage-dtb" "$dtb" "$build/initramfs.cpio.gz" "$build/readmem" "$build/reboot-bootloader" "$build/m7-kexec" "$build/.config" > "$build/SHA256SUMS"
+sha256sum "$build/boot.img" "$build/zImage-dtb" "$dtb" "$build/initramfs.cpio.gz" "$build/readmem" "$build/reboot-bootloader" "$build/m7-kexec" "$build/m7-rootmount" "$build/.config" > "$build/SHA256SUMS"
 if [ -f "$build/wifi-tools.json" ]; then
 	sha256sum "$build/wifi-tools.json" >> "$build/SHA256SUMS"
 fi
 
 python3 - "$build" "$root" "$cmdline" "$dtb_name" "$ramdisk_offset" \
 	"${M7_EARLY_REBOOT_MODE:-0}" "${M7_DIAGNOSTIC_REBOOT:-0}" \
-	"${M7_WATCHDOG_PET:-0}" "${M7_AUTOLOAD_DISPLAY:-0}" <<'PY'
+	"${M7_WATCHDOG_PET:-0}" "${M7_AUTOLOAD_DISPLAY:-0}" \
+	"${M7_NETROOT:-0}" "${M7_NETROOT_BOOT:-0}" "${nfsroot:-}" \
+	"${nfsopts:-}" "${M7_NETROOT_SWITCH:-0}" <<'PY'
 import datetime
 import hashlib
 import json
@@ -266,6 +312,11 @@ early_reboot_mode = sys.argv[6] == "1"
 diagnostic_reboot = sys.argv[7] == "1"
 watchdog_pet = sys.argv[8] == "1"
 autoload_display = sys.argv[9] == "1"
+netroot = sys.argv[10] == "1"
+netroot_boot = sys.argv[11] == "1"
+nfsroot = sys.argv[12]
+nfsopts = sys.argv[13]
+netroot_switch = sys.argv[14] == "1"
 wifi_tools_path = build / "wifi-tools.json"
 wifi_tools = json.loads(wifi_tools_path.read_text()) if wifi_tools_path.exists() else None
 
@@ -307,6 +358,7 @@ manifest = {
         "dtb_sha256": digest(build / "arch/arm/boot/dts/qcom" / (dtb_name + ".dtb")),
         "initramfs_sha256": digest(build / "initramfs.cpio.gz"),
         "readmem_sha256": digest(build / "readmem"),
+        "rootmount_sha256": digest(build / "m7-rootmount"),
         "reboot_bootloader_sha256": digest(build / "reboot-bootloader"),
         "base": "0x80600000",
         "kernel_offset": "0x00008000",
@@ -318,6 +370,11 @@ manifest = {
         "diagnostic_reboot": diagnostic_reboot,
         "watchdog_pet": watchdog_pet,
         "autoload_display": autoload_display,
+        "netroot": netroot,
+        "netroot_boot": netroot_boot,
+        "netroot_switch": netroot_switch if netroot else False,
+        "nfsroot": nfsroot if netroot else None,
+        "nfsopts": nfsopts if netroot else None,
     },
 }
 if wifi_tools is not None:

@@ -1,0 +1,111 @@
+# ARMHF Debian rootfs for the HTC One M7 (m7ul), served to the phone over
+# NFSv3 on the USB NCM link. The image is exported verbatim with
+# `podman export`, so whatever systemd/udev/phosh needs must be baked in here.
+FROM docker.io/arm32v7/debian:trixie
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update -qq \
+ && apt-get install -y --no-install-recommends \
+      systemd systemd-sysv udev dbus dbus-user-session libpam-systemd \
+      kmod util-linux procps psmisc bash coreutils less findutils \
+      iproute2 iputils-ping rfkill ca-certificates \
+      network-manager wpasupplicant iw \
+      openssh-server sudo rsync curl wget vim-tiny nano \
+      busybox-static \
+      libdrm-tests mesa-utils libgl1-mesa-dri libegl1 libgles2 libgbm1 \
+      libinput-tools evtest weston \
+      phosh phoc squeekboard upower feedbackd iio-sensor-proxy \
+      pipewire wireplumber \
+      fonts-dejavu-core adwaita-icon-theme xkb-data gnome-themes-extra \
+      alsa-utils \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# The rootfs is mounted read-write over NFS, but systemd still wants the
+# usual volatile directories and a machine id.
+RUN rm -f /etc/machine-id /var/lib/dbus/machine-id \
+ && ln -sf /etc/machine-id /var/lib/dbus/machine-id \
+ && mkdir -p /etc/systemd/system/getty@tty1.service.d \
+             /etc/systemd/system/serial-getty@ttyGS0.service.d \
+             /run /tmp
+
+# Autologin on the panel console and on the USB ACM console: this image is a
+# bring-up system, not a multiuser deployment.
+RUN printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear %%I $TERM\n' \
+      > /etc/systemd/system/getty@tty1.service.d/autologin.conf \
+ && printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear -L ttyGS0 115200 $TERM\n' \
+      > /etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf \
+ && printf 'tty1\ntty0\nttyGS0\nconsole\n' > /etc/securetty
+
+# HBOOT leaves the Qualcomm apps watchdog armed. PID 1 in the initramfs fed it
+# before switch_root; after that a unit has to keep doing it. It is pulled in by
+# sysinit.target because the bark is only ~22 s away and multi-user can be later.
+RUN printf '%s\n' \
+      '[Unit]' \
+      'Description=Feed the APQ8064 apps watchdog left running by HBOOT' \
+      'DefaultDependencies=no' \
+      'Before=basic.target shutdown.target' \
+      '' \
+      '[Service]' \
+      'Type=simple' \
+      'ExecStart=/bin/sh -c "while :; do busybox devmem 0x0208a038 32 1 || exit 0; sleep 1; done"' \
+      'Restart=always' \
+      'RestartSec=1' \
+      '' \
+      '[Install]' \
+      'WantedBy=sysinit.target' \
+      > /etc/systemd/system/m7-wdtpet.service
+
+# KMS bring-up probe: evidence first, then a real mode set with a test pattern.
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      '# KMS acceptance probe for the M7 panel.' \
+      'exec >/run/m7-kms.log 2>&1' \
+      'echo "M7_KMS_BEGIN"' \
+      'echo "M7_DRM_NODES=$(ls /dev/dri 2>/dev/null | tr "\n" " ")"' \
+      'for d in /sys/class/drm/card*/status; do' \
+      '  [ -e "$d" ] || continue' \
+      '  echo "M7_KMS_CONN=$(basename "$(dirname "$d")") status=$(cat "$d")"' \
+      'done' \
+      'modetest -M msm -c -p -e' \
+      'conn=$(modetest -M msm -c 2>/dev/null | awk "\$3 == \"connected\" { print \$1; exit }")' \
+      'echo "M7_KMS_CONNECTOR=$conn"' \
+      'if [ -n "$conn" ]; then' \
+      '  crtc=$(modetest -M msm -c 2>/dev/null | awk -v c="$conn" "\$1 == c { print \$2; exit }")' \
+      '  mode=$(modetest -M msm -c 2>/dev/null | awk -v c="$conn" "\$1 == c { for (i = 6; i <= NF; i++) if (\$i ~ /^[0-9]+x[0-9]+$/) { print \$i; exit } }")' \
+      '  echo "M7_KMS_CRTC=$crtc MODE=$mode"' \
+      '  if [ -n "$crtc" ] && [ -n "$mode" ]; then' \
+      '    timeout 20 modetest -M msm -s "$conn@$crtc:$mode"' \
+      '    echo "M7_KMS_MODESET_RC=$?"' \
+      '  fi' \
+      'fi' \
+      'echo "M7_KMS_END"' \
+      > /usr/local/sbin/m7-kms-selftest \
+ && chmod 0755 /usr/local/sbin/m7-kms-selftest \
+ && printf '%s\n' \
+      '[Unit]' \
+      'Description=M7 KMS acceptance probe' \
+      'After=multi-user.target' \
+      '' \
+      '[Service]' \
+      'Type=oneshot' \
+      'ExecStart=/usr/local/sbin/m7-kms-selftest' \
+      'StandardOutput=tty' \
+      'TTYPath=/dev/ttyGS0' \
+      '' \
+      '[Install]' \
+      'WantedBy=multi-user.target' \
+      > /etc/systemd/system/m7-kms-selftest.service
+
+RUN systemctl enable m7-wdtpet.service m7-kms-selftest.service \
+ && systemctl enable getty@tty1.service serial-getty@ttyGS0.service \
+ && systemctl set-default multi-user.target
+
+# The initramfs configures the USB link by hand; NetworkManager must not take
+# the address away again.
+RUN printf '%s\n' \
+      '[keyfile]' \
+      'unmanaged-devices=interface-name:usb0' \
+      > /etc/NetworkManager/conf.d/m7-usb0-unmanaged.conf
+
+CMD ["/bin/bash"]

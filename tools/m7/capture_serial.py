@@ -411,7 +411,9 @@ def capture_console(
             if (
                 probe_source == "host"
                 and not dmesg_requested
-                and b"/ #" in data[-64:]
+                and host_probe_satisfied(
+                    ready, probe_source, probe, require_wlan, require_display,
+                )
             ):
                 try:
                     os.write(fd, DMESG_COMMAND)

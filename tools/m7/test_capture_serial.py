@@ -138,6 +138,69 @@ class CaptureConsoleTest(unittest.TestCase):
             self.assertIn(live_probe, log.read_bytes())
 
 
+    def test_dmesg_waits_for_the_required_live_probe(self):
+        class Clock:
+            now = 0.0
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, seconds):
+                self.now += seconds
+
+            def select(self, fds, *_args):
+                self.now += 0.2
+                return fds, [], []
+
+        clock = Clock()
+        incomplete = (
+            b"M7_HOST_PROBE_BEGIN\n"
+            b"M7_WLAN_PRESENT=no\n"
+            b"M7_HOST_PROBE_END\n/ # "
+        )
+        complete = (
+            b"M7_HOST_PROBE_BEGIN\n"
+            b"M7_WLAN_PRESENT=yes\n"
+            b"M7_HOST_PROBE_END\n/ # "
+        )
+        events = []
+        reads = [incomplete, complete]
+
+        def read(_fd, _size):
+            value = reads.pop(0) if reads else BlockingIOError()
+            events.append(("read", value))
+            if isinstance(value, BaseException):
+                raise value
+            return value
+
+        def write(_fd, data):
+            events.append(("write", data))
+            return len(data)
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory) / "serial.log"
+            with (
+                mock.patch("tools.m7.capture_serial.time.monotonic", side_effect=clock.monotonic),
+                mock.patch("tools.m7.capture_serial.time.sleep", side_effect=clock.sleep),
+                mock.patch("tools.m7.capture_serial.select.select", side_effect=clock.select),
+                mock.patch("tools.m7.capture_serial.os.open", return_value=10),
+                mock.patch("tools.m7.capture_serial.os.read", side_effect=read),
+                mock.patch("tools.m7.capture_serial.os.write", side_effect=write),
+                mock.patch("tools.m7.capture_serial.os.close"),
+                mock.patch("tools.m7.capture_serial.configure_tty", return_value=True),
+                mock.patch("tools.m7.capture_serial.termios.tcflush"),
+            ):
+                result = capture_console(
+                    "/dev/ttyACM0", log, duration=1.0, require_wlan=True,
+                )
+
+        self.assertTrue(result["wlan_ready"])
+        complete_read = events.index(("read", complete))
+        dmesg_write = events.index(("write", DMESG_COMMAND))
+        self.assertGreater(dmesg_write, complete_read)
+        self.assertEqual(events.count(("write", DMESG_COMMAND)), 1)
+
+
 class ConfigureTtyTest(unittest.TestCase):
     def setUp(self):
         self.attrs = [

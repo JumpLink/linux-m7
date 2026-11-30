@@ -1602,6 +1602,116 @@ build with GCC 16. Probe 118 must show a complete late `M7_HOST_PROBE` with
 `M7_WLAN_PRESENT=yes`, the new startup milestones and a
 `M7_PANEL_PWM_REVISION` line; visible physical-panel output remains required.
 
+### 2026-11-30: Probe 127 adds the local panel console
+
+Probe 127 built from clean commit `1b9be182e22cebf9cc5a260e8c0669f08c5071a5`,
+release `7.1.0-g1b9be182e22c`. Its 15,560,704-byte `boot.img` has SHA-256
+`aa100aff812c751e2244ef871d03413aea65302ec17b6dbbc726324ab9b92df2`.
+The lease-protected run wrote only `boot`, verified `product: m7_ul` and
+rebooted successfully.
+
+The command line now registers `console=tty0` before `console=ttyGS0`. The
+initramfs waits for `/dev/fb0`, starts the panel shell on `tty0` in the
+background and keeps the USB ACM shell independent. The physical panel showed
+boot logs, fbcon text and a `/ #` prompt. Live `/proc` data confirmed separate
+shells: one process had all standard descriptors on `/dev/ttyGS0`, the other on
+`/dev/tty0`. This rejects the earlier `cttyhack` root-cause hypothesis.
+
+The first capture reported display ready at uptime 39.34 but no WLAN. A later
+probe at uptime 143.27 still reported no WLAN. A subsequent good boot reached
+`net_attach ret=0` at 12.536764 and `attach_done err=0` at 12.536824; its complete
+late host probe at uptime 1489.85 reported WLAN and display present. Eight
+consecutive capture-plus-`dmesg` runs and minimal ACM commands passed without a
+DSR response. The intermittent ACM hang did not reproduce.
+
+The slow boot's retained dmesg contained only `M7_MMC_TRACE` lines from
+104.028324 to 115.852479, with repeated 32-byte writes about every 16 ms. That
+trace flood delayed later output and overwrote the original WLAN stage in the
+ring buffer. Probe 128 therefore rate-limits the SDIO trace.
+
+### 2026-11-30: Probe 128 confirms two unchanged boots
+
+Probe 128 built from clean commit `8987429e6f390a2665a3cb5c6e0829b1ce34f50e`,
+release `7.1.0-g8987429e6f39`. Its 15,562,752-byte `boot.img` has SHA-256
+`c32c11054ace360638d6dba919793ca176813872c053811e9e59a3218b39d3e4`.
+The lease-protected run from 11:40:38 to 11:44:53 UTC wrote only `boot`, verified
+`product: m7_ul` and rebooted successfully.
+
+The complete late host probe at uptime 16.13 reported `M7_WLAN_PRESENT=yes`,
+`M7_DISPLAY_PRESENT=yes`, `M7_DISPLAY_AUTOLOAD=yes`, framebuffer size `1080,1920`
+and UDC state `configured`. A hands-free watchdog recycle of the unchanged image
+produced the same result at uptime 16.14. Late dmesg shows `net_attach ret=0` at
+15.760188, `bus_start_ready` at 15.767636 and `attach_done err=0` at 15.775073.
+The ACM close was clean in both runs. Trace flooding is therefore not the cause
+of the earlier 143-second WLAN absence.
+
+The physical panel first showed late WLAN logs and a cursor. Live process
+inspection found the panel shell alive on `/dev/tty0` and the ACM shell on
+`/dev/ttyGS0`. Reloading only the panel shell with SIGHUP made `/ #` visible
+again, which confirms that later boot logs had scrolled the original prompt
+upward. The panel shell remained independent of ACM.
+
+Two diagnostics remained too coarse. `capture_serial.py` requested dmesg after
+the first incomplete probe, so the later attach milestones were missing. The
+MMCI rate limit was consumed by early four-byte register reads before firmware
+upload. Commits `c9b4cb828`, `deab8fc58` and `53676c6dc` capture dmesg only after
+the required host probe passes, restrict CMD53 address snapshots to 32-byte
+writes, and exercise panel/ACM independence against separate pseudo terminals.
+All 163 tests, syntax checks and strict checkpatch pass.
+
+### 2026-11-30: Probe 129 validates accepted captures and the panel prompt
+
+Probe 129 built from clean commit `53676c6dca2cfef7bc37d61776d67a00fd1a49ec`,
+release `7.1.0-g53676c6dca2c`. Its 15,562,752-byte `boot.img` has SHA-256
+`d3d6da61e4317515739733bdb0f4bc4346eff909507ed029176a5326ecc594fa`.
+The lease-protected run from 13:31:30 to 13:35:45 UTC wrote only `boot`, verified
+`product: m7_ul` and rebooted successfully.
+
+The complete late host probe at uptime 15.68 reported WLAN and display present,
+display autoload enabled, framebuffer size `1080,1920` and UDC state
+`configured`. The single dmesg block contains 895 lines through 14.522425 s.
+The corrected CMD53 filter records 30 firmware writes instead of the previous
+10 early register reads. Firmware upload starts at 1.328323 s, finishes at
+9.638020 s, and p6 NVRAM completes at 9.655243 s. `net_attach ret=0` follows at
+14.501529 s and `attach_done err=0` at 14.515496 s. The recorded write addresses
+advance through the firmware and NVRAM windows in 32-byte steps. CMD53 uses byte
+mode with a 32-byte count, not block mode.
+
+The physical panel initially showed boot logs without a prompt, matching the
+known late-log scroll. Live `/proc` inspection found PID 124 with descriptors
+on `/dev/ttyGS0` and PID 182 with descriptors on `/dev/tty0`; only the latter
+was reloaded with SIGHUP. The panel then showed `/ #`, and the user confirmed
+that it remained visible while an ACM command ran successfully. This completes
+the panel-persistence check and further rejects the `cttyhack` hypothesis.
+
+Eight consecutive capture-plus-`dmesg` runs at uptimes 396.69 through 457.40
+seconds each completed the late host probe, captured dmesg, closed the ACM TTY
+cleanly and passed an immediately reopened minimal ACM command. The
+intermittent ACM hang did not reproduce. A hands-free watchdog recycle of the
+unchanged image then reached a complete late probe at uptime 15.61; firmware
+completed at 9.704120 s and `attach_done` at 14.625708 s. The rare 143-second
+WLAN delay did not reproduce.
+
+The WLAN control-path diagnostics still emit 380 lines for 76 control packets.
+They are useful for this run but must be narrowed before the next image because
+they add avoidable console traffic and can obscure a delayed attach.
+
+### 2026-11-30: Prepare Probe 130 with bounded failure evidence
+
+Commit `93e488644` moves the four per-packet transmit/wait details to `pr_debug`
+and rate-limits the control-response summary. Firmware, NVRAM, CR4, attach and
+failure milestones remain at `pr_info`. A source regression checks both the
+bounded detail path and the retained milestones.
+
+Commit `7f7acdeed` closes a capture gap: if the required WLAN or display probe
+never passes, `capture_serial.py` now requests dmesg near the deadline and allows
+a bounded final drain. Accepted runs still request dmesg immediately after the
+complete live probe. A pseudo-terminal regression covers the failed path.
+
+All 166 Python tests, Python compilation, `git diff --check` and strict
+checkpatch for the changed lines pass. Probe 130 will build these changes from a
+clean commit and repeat the lease-protected boot-only flash.
+
 See also:
 
 - `docs/m7-upstream-candidates.md`

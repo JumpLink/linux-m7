@@ -82,9 +82,19 @@ block mode. Probe 104 enables SD high-speed timing, reports
 `wlan0` probe without an SDCC3 error. `MMCICLOCK` remains at 1 bit. The DTS keeps
 the proven 1-bit bus at 1 MHz. Probe 106 completed WPA2-PSK association and DHCP.
 Probe 126 verifies physical-panel output and opt-in automatic display load; the
-late host probe reports both framebuffer and WLAN. The command line also
-registers `tty0`, and the initramfs starts a local shell after `fb0` appears
-while keeping the USB ACM shell independent. Audio, Bluetooth, modem and
+late host probe reports both framebuffer and WLAN. Probe 127 adds a local panel
+shell on `tty0` after `fb0` appears and keeps the USB ACM shell independent.
+Live descriptors confirm separate TTYs, and the physical panel shows boot logs,
+fbcon text and a shell prompt. Probe 128 rate-limits the SDIO diagnostics and
+passes two unchanged boots, with complete late probes reporting WLAN, display,
+autoload, framebuffer size `1080,1920` and a configured UDC. WLAN attaches
+between 14.03 and 16.14 seconds in both runs. Probe 129 captures dmesg only
+after the required host probe passes, records 30 firmware-write addresses and
+reaches WLAN at 14.515496 seconds. Its complete late probe reports WLAN, display,
+autoload, framebuffer size `1080,1920` and a configured UDC. The panel prompt
+remains visible while ACM commands run after the panel shell is reloaded. The
+follow-up image moves per-packet WLAN details to `pr_debug` and rate-limits the
+control-response summary to avoid console flooding. Audio, Bluetooth, modem and
 cameras remain separate milestones. The camera has no mainline APQ8064 driver
 and is a separate long-term project.
 
@@ -239,9 +249,11 @@ never satisfies this requirement.
 The serial monitor interrupts a stale foreground kernel-log reader, waits for the
 initramfs ready marker or a fresh shell prompt, then sends 21 separate probe
 commands. Each command is at most 113 bytes, so BusyBox does not truncate the
-combined line. It captures `dmesg` once after the live probe and bounds the final
-CDC ACM close. This keeps a blocked USB drain from adding about 32 seconds to every
-run.
+combined line. It captures `dmesg` once after the live probe satisfies the
+requested WLAN and display criteria, or at the capture deadline when those
+criteria never pass, and bounds the final CDC ACM close. This keeps attach
+milestones that occur after the first incomplete probe, retains failure evidence
+and prevents a blocked USB drain from adding about 32 seconds to every run.
 
 Keep the boot-image command line short. HBOOT 1.61 reported
 `Active cmdline overflow! (1047 Bytes)` for a 186-byte line containing a quoted

@@ -15,6 +15,7 @@ serial=${FASTBOOT_SERIAL:-}
 method=${M7_BOOT_METHOD:-boot}
 partition=
 require_wlan=${M7_REQUIRE_WLAN:-0}
+require_display=${M7_REQUIRE_DISPLAY:-0}
 wlan_diagnostics=${M7_WLAN_DIAGNOSTICS:-0}
 
 if ! [[ "$tty_timeout" =~ ^[1-9][0-9]*$ ]]; then
@@ -24,6 +25,11 @@ fi
 
 if [[ "$require_wlan" != 0 && "$require_wlan" != 1 ]]; then
 	echo "M7_REQUIRE_WLAN must be 0 or 1" >&2
+	exit 1
+fi
+
+if [[ "$require_display" != 0 && "$require_display" != 1 ]]; then
+	echo "M7_REQUIRE_DISPLAY must be 0 or 1" >&2
 	exit 1
 fi
 
@@ -48,7 +54,7 @@ case "$method" in
 		;;
 esac
 
-for tool in fastboot python3 sha256sum lsusb timeout; do
+for tool in fastboot python3 sha256sum lsusb timeout udevadm; do
 	command -v "$tool" >/dev/null || {
 		echo "missing tool: $tool" >&2
 		exit 1
@@ -100,22 +106,22 @@ else
 fi
 set -e
 
-tty=
-for _ in $(seq 1 $((tty_timeout * 10))); do
-	if compgen -G '/dev/ttyACM*' >/dev/null; then
-		tty=$(ls -t /dev/ttyACM* | head -n 1)
-		break
-	fi
-	sleep 0.1
-done
+tty=${M7_TTY:-}
+if [ -z "$tty" ]; then
+	tty=$(python3 "$root/tools/m7/acm/find_tty.py" --timeout "$tty_timeout") || tty=
+fi
 
 ready=false
 wlan_ready=false
+display_ready=false
 capture_rc=1
 if [ -n "$tty" ]; then
 	capture_args=(--duration "$duration")
 	if [ "$require_wlan" = 1 ]; then
 		capture_args+=(--require-wlan)
+	fi
+	if [ "$require_display" = 1 ]; then
+		capture_args+=(--require-display)
 	fi
 	if [ "$wlan_diagnostics" = 1 ]; then
 		capture_args+=(--wlan-diagnostics)
@@ -132,12 +138,17 @@ if [ -n "$tty" ]; then
 		ready=true
 	fi
 	if [ -f "$run/serial.log.json" ] && \
-		python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1]))["wlan_ready"])' \
+		python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1])).get("wlan_ready"))' \
 		"$run/serial.log.json"; then
 		wlan_ready=true
 	fi
+	if [ -f "$run/serial.log.json" ] && \
+		python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1])).get("display_ready"))' \
+		"$run/serial.log.json"; then
+		display_ready=true
+	fi
 else
-	echo '{"ready":false,"wlan_ready":false,"probe":{},"bytes":0,"elapsed_seconds":0}' \
+	echo '{"ready":false,"wlan_ready":false,"display_ready":false,"probe":{},"bytes":0,"elapsed_seconds":0}' \
 		> "$run/serial-summary.json"
 fi
 
@@ -148,7 +159,7 @@ dump_fastboot > "$run/fastboot-after.txt" || true
 
 python3 - "$run" "$root" "$image" "$started" "$ended" "$elapsed" \
 	"$fastboot_rc" "$tty" "$ready" "$method" "$partition" "$fastboot_log" "$reboot_rc" \
-	"$capture_rc" "$wlan_ready" "$require_wlan" "$wlan_diagnostics" <<'PY'
+	"$capture_rc" "$wlan_ready" "$display_ready" "$require_wlan" "$require_display" "$wlan_diagnostics" <<'PY'
 import json
 import pathlib
 import subprocess
@@ -156,8 +167,8 @@ import sys
 
 (
     run, root, image, started, ended, elapsed, fastboot_rc, tty, ready,
-    method, partition, fastboot_log, reboot_rc, capture_rc, wlan_ready,
-    require_wlan, wlan_diagnostics,
+    method, partition, fastboot_log, reboot_rc, capture_rc, wlan_ready, display_ready,
+    require_wlan, require_display, wlan_diagnostics,
 ) = sys.argv[1:]
 run = pathlib.Path(run)
 root = pathlib.Path(root)
@@ -203,7 +214,9 @@ manifest = {
         "ready": ready == "true",
         "capture_returncode": int(capture_rc),
         "wlan_ready": wlan_ready == "true",
+        "display_ready": display_ready == "true",
         "require_wlan": require_wlan == "1",
+        "require_display": require_display == "1",
         "wlan_diagnostics": wlan_diagnostics == "1",
         "probe": summary["probe"],
     },
@@ -220,4 +233,5 @@ manifest = {
 PY
 
 cat "$run/run-manifest.json"
-[ "$ready" = true ] && { [ "$require_wlan" != 1 ] || [ "$wlan_ready" = true ]; }
+[ "$ready" = true ] && { [ "$require_wlan" != 1 ] || [ "$wlan_ready" = true ]; } \
+	&& { [ "$require_display" != 1 ] || [ "$display_ready" = true ]; }

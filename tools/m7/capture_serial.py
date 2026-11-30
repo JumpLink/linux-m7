@@ -3,18 +3,83 @@
 
 import argparse
 import errno
+import glob
 import json
 import os
 import pathlib
 import select
 import signal
+import subprocess
 import sys
 import termios
 import time
+import uuid
 
 
 class _CloseTimeout(Exception):
     pass
+
+
+def _tty_properties(tty):
+    result = subprocess.run(
+        ["udevadm", "info", "--query=property", "--name", tty],
+        text=True,
+        capture_output=True,
+        timeout=2,
+        check=False,
+    )
+    if result.returncode:
+        return {}
+    return dict(
+        line.split("=", 1)
+        for line in result.stdout.splitlines()
+        if "=" in line
+    )
+
+
+def find_m7_tty(timeout=30.0):
+    """Find the M7 by its gadget identity, never by ttyACM number or mtime."""
+    deadline = time.monotonic() + timeout
+    while True:
+        matches = []
+        for tty in sorted(glob.glob("/dev/ttyACM*")):
+            props = _tty_properties(tty)
+            if (
+                props.get("ID_MODEL") == "Gadget_Serial_v2.4"
+                and "_with_ci_hdrc_msm_" in props.get("ID_SERIAL", "")
+            ):
+                matches.append(tty)
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise RuntimeError(f"ambiguous M7 ACM devices: {', '.join(matches)}")
+        if time.monotonic() >= deadline:
+            raise RuntimeError("no M7 ACM device found")
+        time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+
+
+def verify_m7_identity(fd, timeout=5.0):
+    """Refuse shell commands unless the open tty identifies as the M7."""
+    marker = f"M7IDENT{uuid.uuid4().hex[:8]}".encode()
+    os.write(
+        fd,
+        f"echo {marker}BEGIN; cat /proc/device-tree/model; echo {marker}END\n".encode(),
+    )
+    sink = bytearray()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        readable, _, _ = select.select([fd], [], [], 0.2)
+        if not readable:
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return False
+        sink.extend(chunk)
+        begin = sink.find(marker + b"BEGIN")
+        end = sink.find(marker + b"END")
+        if begin >= 0 and end > begin:
+            return b"HTC One M7 (m7ul)" in sink[begin:end]
+    return False
 
 
 # BusyBox ash truncates a serial input line at roughly 1 KiB on the M7. Keep
@@ -27,6 +92,9 @@ HOST_PROBE_COMMANDS = (
     b"echo M7_DT_MODEL=$(cat /proc/device-tree/model)",
     b"echo M7_DT_COMPATIBLE=$(tr '\\0' ' ' < /proc/device-tree/compatible)",
     b"echo M7_UPTIME=$(cut -d' ' -f1 /proc/uptime)",
+    b"test -e /dev/fb0 && echo M7_DISPLAY_PRESENT=yes || echo M7_DISPLAY_PRESENT=no",
+    b"test -e /m7-autoload-display && echo M7_DISPLAY_AUTOLOAD=yes || echo M7_DISPLAY_AUTOLOAD=no",
+    b"echo M7_FB_SIZE=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)",
     b"echo M7_UDC=$(ls /sys/class/udc | head -n1)",
     b"echo M7_UDC_STATE=$(cat /sys/class/udc/*/state 2>/dev/null)",
     b"grep -q mmcblk /proc/partitions && echo M7_EMMC_PRESENT=yes || echo M7_EMMC_PRESENT=no",
@@ -65,11 +133,13 @@ def host_probe_commands(wlan_diagnostics=False):
     )
 
 
-def host_probe_satisfied(ready, probe_source, probe, require_wlan):
+def host_probe_satisfied(ready, probe_source, probe, require_wlan, require_display=False):
     """Return whether the live probe meets this run's acceptance criteria."""
     if not (ready and probe_source == "host"):
         return False
-    return not require_wlan or probe.get("M7_WLAN_PRESENT") == "yes"
+    if require_wlan and probe.get("M7_WLAN_PRESENT") != "yes":
+        return False
+    return not require_display or probe.get("M7_DISPLAY_PRESENT") == "yes"
 
 
 def close_tty(fd, timeout):
@@ -207,6 +277,7 @@ def capture_console(
     log,
     duration,
     require_wlan=False,
+    require_display=False,
     wlan_diagnostics=False,
     close_timeout=1.0,
 ):
@@ -280,7 +351,7 @@ def capture_console(
             if (
                 next_probe is not None
                 and not host_probe_satisfied(
-                    ready, probe_source, probe, require_wlan,
+                    ready, probe_source, probe, require_wlan, require_display,
                 )
                 and now >= next_probe
             ):
@@ -351,10 +422,12 @@ def capture_console(
         closed = True
 
     wlan_ready = probe.get("M7_WLAN_PRESENT") == "yes"
+    display_ready = probe.get("M7_DISPLAY_PRESENT") == "yes"
     return {
         "ready": ready,
         "probe_source": probe_source,
         "wlan_ready": wlan_ready,
+        "display_ready": display_ready,
         "probe": probe,
         "bytes": bytes_captured,
         "dmesg_captured": has_complete_dmesg(data),
@@ -374,6 +447,11 @@ def main():
         help="fail unless the live probe reports wlan0",
     )
     parser.add_argument(
+        "--require-display",
+        action="store_true",
+        help="fail unless the live probe reports /dev/fb0",
+    )
+    parser.add_argument(
         "--wlan-diagnostics",
         action="store_true",
         help="append read-only GPIO, pinctrl and IRQ diagnostics",
@@ -391,16 +469,22 @@ def main():
         args.log,
         args.duration,
         require_wlan=args.require_wlan,
+        require_display=args.require_display,
         wlan_diagnostics=args.wlan_diagnostics,
         close_timeout=args.close_timeout,
     )
     wlan_ready = result["wlan_ready"]
+    display_ready = result["display_ready"]
     ready = result["ready"]
     probe_source = result["probe_source"]
     pathlib.Path(args.log + ".json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
     if args.require_wlan and not (
         ready and probe_source == "host" and wlan_ready
+    ):
+        return 1
+    if args.require_display and not (
+        ready and probe_source == "host" and display_ready
     ):
         return 1
     return 0

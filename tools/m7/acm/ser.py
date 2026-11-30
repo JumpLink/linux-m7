@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Tiny ACM shell helper: python3 m7-ser.py [--tty T] [--timeout S] 'command'"""
-import os, select, sys, time, uuid
-sys.path.insert(0, "/home/jumplink/Projekte/linux-m7/tools/m7")
-from capture_serial import close_tty, configure_tty  # noqa: E402
+import os, pathlib, select, sys, time, uuid
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from capture_serial import close_tty, configure_tty, find_m7_tty, verify_m7_identity  # noqa: E402
 
 
-def open_tty(tty="/dev/ttyACM0"):
+def open_tty(tty):
     for _ in range(100):
         try:
             fd = os.open(tty, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
@@ -47,7 +47,7 @@ def run(fd, cmd, timeout=30):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    tty, timeout = "/dev/ttyACM0", 30
+    tty, timeout = os.environ.get("M7_TTY") or find_m7_tty(), 30
     while args and args[0].startswith("--"):
         k = args.pop(0)
         v = args.pop(0)
@@ -61,6 +61,8 @@ if __name__ == "__main__":
         time.sleep(0.3)
         while select.select([fd], [], [], 0.2)[0]:
             os.read(fd, 65536)
+        if not verify_m7_identity(fd):
+            raise SystemExit("refusing: tty is not the HTC One M7")
         ok, text = run(fd, args[0], timeout)
         print(text)
         print("OK" if ok else "TIMEOUT")

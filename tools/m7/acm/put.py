@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Upload a file to the M7 ACM shell: m7-put.py LOCAL REMOTE [--tty T]."""
-import base64, hashlib, os, select, sys, time, uuid
+import base64, hashlib, os, pathlib, select, sys, time, uuid
 
-sys.path.insert(0, "/home/jumplink/Projekte/linux-m7/tools/m7")
-from capture_serial import close_tty, configure_tty  # noqa: E402
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from capture_serial import close_tty, configure_tty, find_m7_tty, verify_m7_identity  # noqa: E402
 
 CHUNK = 24576
 
@@ -48,7 +48,11 @@ def write_all(fd, data):
 
 def main():
     local, remote = sys.argv[1], sys.argv[2]
-    tty = sys.argv[4] if len(sys.argv) > 4 and sys.argv[3] == "--tty" else "/dev/ttyACM0"
+    tty = (
+        sys.argv[4]
+        if len(sys.argv) > 4 and sys.argv[3] == "--tty"
+        else os.environ.get("M7_TTY") or find_m7_tty()
+    )
     data = open(local, "rb").read()
     fd = open_tty(tty)
     try:
@@ -56,6 +60,8 @@ def main():
         time.sleep(0.3)
         while select.select([fd], [], [], 0.2)[0]:
             os.read(fd, 65536)
+        if not verify_m7_identity(fd):
+            raise SystemExit("refusing: tty is not the HTC One M7")
         tag = uuid.uuid4().hex[:6]
         write_all(fd, f"stty -echo 2>/dev/null; rm -f {remote}; echo RDY{tag}\n".encode())
         wait_for(fd, f"RDY{tag}".encode() + b"\r\n", 10)

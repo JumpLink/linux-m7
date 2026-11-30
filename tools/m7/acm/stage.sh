@@ -1,8 +1,9 @@
 #!/bin/sh
 DIR=$(cd "$(dirname "$0")" && pwd)
-# usage: stage.sh <stage> <lines> <phys> — load msm with the m7_blt* parameters; report whether the phone survives.
+# usage: stage.sh <stage> — upload and load msm/panel from $M7_BUILD.
 st=$1
-for i in $(seq 1 60); do [ -e /dev/ttyACM0 ] && lsusb | grep -q 0525 && break; sleep 3; done
+tty=$(python3 "$DIR/find_tty.py" --timeout 180) || exit 1
+export M7_TTY="$tty"
 sleep 8
 python3 "$DIR/put.py" "${M7_BUILD:?set M7_BUILD to the module build dir}"/msm-new.ko /tmp/msm.ko | tail -1
 [ -e "${M7_BUILD:?set M7_BUILD to the module build dir}"/panel-new.ko ] && python3 "$DIR/put.py" "${M7_BUILD:?set M7_BUILD to the module build dir}"/panel-new.ko /tmp/panel.ko | tail -1
@@ -20,4 +21,4 @@ EOF
 python3 "$DIR/put.py" /tmp/m7-stage-remote.sh /tmp/stage.sh | tail -1
 python3 "$DIR/ser.py" --timeout 70 "sh /tmp/stage.sh" 2>&1 | tail -14
 sleep 5
-lsusb | grep -q 0525 && echo "STAGE $st: phone alive" || echo "STAGE $st: phone gone"
+python3 "$DIR/find_tty.py" --timeout 5 >/dev/null && echo "STAGE $st: phone alive" || echo "STAGE $st: phone gone"

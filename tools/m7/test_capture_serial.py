@@ -16,11 +16,13 @@ from tools.m7.capture_serial import (
     capture_console,
     close_tty,
     configure_tty,
+    find_m7_tty,
     has_complete_dmesg,
     host_probe_commands,
     host_probe_satisfied,
     parse_probe,
     shell_ready,
+    verify_m7_identity,
 )
 
 
@@ -261,6 +263,18 @@ class ParseProbeTest(unittest.TestCase):
             )
         )
 
+    def test_display_requirement_waits_for_fb0(self):
+        self.assertFalse(
+            host_probe_satisfied(
+                True, "host", {"M7_DISPLAY_PRESENT": "no"}, False, True,
+            )
+        )
+        self.assertTrue(
+            host_probe_satisfied(
+                True, "host", {"M7_DISPLAY_PRESENT": "yes"}, False, True,
+            )
+        )
+
     def test_initramfs_snapshot_never_satisfies_live_probe(self):
         self.assertFalse(
             host_probe_satisfied(
@@ -385,3 +399,66 @@ class ParseProbeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TtyIdentityTest(unittest.TestCase):
+    def test_finder_ignores_other_acm_numbers_and_switch_order(self):
+        properties = {
+            "/dev/ttyACM0": {
+                "ID_MODEL": "Linux_for_Tegra",
+                "ID_SERIAL": "NVIDIA_Linux_for_Tegra_other",
+            },
+            "/dev/ttyACM1": {
+                "ID_MODEL": "Gadget_Serial_v2.4",
+                "ID_SERIAL": "Linux_7.1.0_with_ci_hdrc_msm_Gadget_Serial_v2.4",
+            },
+        }
+        with (
+            mock.patch("tools.m7.capture_serial.glob.glob", return_value=list(properties)),
+            mock.patch("tools.m7.capture_serial._tty_properties", side_effect=properties.get),
+        ):
+            self.assertEqual(find_m7_tty(0), "/dev/ttyACM1")
+
+    def test_finder_rejects_ambiguous_m7_devices(self):
+        properties = {
+            f"/dev/ttyACM{i}": {
+                "ID_MODEL": "Gadget_Serial_v2.4",
+                "ID_SERIAL": "Linux_7.1.0_with_ci_hdrc_msm_Gadget_Serial_v2.4",
+            }
+            for i in (0, 1)
+        }
+        with (
+            mock.patch("tools.m7.capture_serial.glob.glob", return_value=list(properties)),
+            mock.patch("tools.m7.capture_serial._tty_properties", side_effect=properties.get),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+                find_m7_tty(0)
+
+    def test_identity_check_accepts_the_m7(self):
+        marker = b"M7IDENTdeadbeef"
+        with (
+            mock.patch("tools.m7.capture_serial.uuid.uuid4") as uuid4,
+            mock.patch("tools.m7.capture_serial.os.write"),
+            mock.patch("tools.m7.capture_serial.select.select", return_value=([11], [], [])),
+            mock.patch(
+                "tools.m7.capture_serial.os.read",
+                return_value=marker + b"BEGIN\nHTC One M7 (m7ul)\n" + marker + b"END\n",
+            ),
+        ):
+            uuid4.return_value.hex = "deadbeef"
+            self.assertTrue(verify_m7_identity(11, timeout=0.1))
+
+    def test_identity_check_rejects_a_non_m7_shell(self):
+        marker = b"M7IDENTdeadbeef"
+        with (
+            mock.patch("tools.m7.capture_serial.uuid.uuid4") as uuid4,
+            mock.patch("tools.m7.capture_serial.os.write") as write,
+            mock.patch("tools.m7.capture_serial.select.select", return_value=([11], [], [])),
+            mock.patch(
+                "tools.m7.capture_serial.os.read",
+                return_value=marker + b"BEGIN\nLinux for Tegra\n" + marker + b"END\n",
+            ),
+        ):
+            uuid4.return_value.hex = "deadbeef"
+            self.assertFalse(verify_m7_identity(11, timeout=0.1))
+            self.assertIn(b"cat /proc/device-tree/model", write.call_args.args[1])

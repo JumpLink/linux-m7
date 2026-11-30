@@ -82,7 +82,9 @@ block mode. Probe 104 enables SD high-speed timing, reports
 `wlan0` probe without an SDCC3 error. `MMCICLOCK` remains at 1 bit. The DTS keeps
 the proven 1-bit bus at 1 MHz. Probe 106 completed WPA2-PSK association and DHCP.
 Probe 126 verifies physical-panel output and opt-in automatic display load; the
-late host probe reports both framebuffer and WLAN. Audio, Bluetooth, modem and
+late host probe reports both framebuffer and WLAN. The command line also
+registers `tty0`, and the initramfs starts a local shell after `fb0` appears
+while keeping the USB ACM shell independent. Audio, Bluetooth, modem and
 cameras remain separate milestones. The camera has no mainline APQ8064 driver
 and is a separate long-term project.
 
@@ -280,7 +282,7 @@ silent HTC logo with no USB device; that state still needs a hardware reset.
 command line can force panics on oops, soft lockups and hung tasks:
 
 ```sh
-M7_CMDLINE='console=ttyGS0 root=/dev/ram0 rw init=/init loglevel=7 ignore_loglevel panic=5 oops=panic softlockup_panic=1 hung_task_panic=1' \
+M7_CMDLINE='console=tty0 console=ttyGS0 root=/dev/ram0 rw init=/init loglevel=7 ignore_loglevel panic=5 oops=panic softlockup_panic=1 hung_task_panic=1' \
   BUSYBOX=/path/to/busybox-armhf ./tools/m7/build.sh
 ```
 
@@ -361,7 +363,7 @@ Build and flash the diagnostic variant once:
 
 ```sh
 M7_DTB=qcom-apq8064-htc-m7ul-diag \
-M7_CMDLINE='console=ttyGS0 root=/dev/ram0 rw init=/init loglevel=7 ignore_loglevel panic=5 oops=panic softlockup_panic=1 hung_task_panic=1 maxcpus=1' \
+M7_CMDLINE='console=tty0 console=ttyGS0 root=/dev/ram0 rw init=/init loglevel=7 ignore_loglevel panic=5 oops=panic softlockup_panic=1 hung_task_panic=1 maxcpus=1' \
 M7_DIAGNOSTIC_REBOOT=1 M7_EARLY_REBOOT_MODE=1 \
   BUSYBOX=/path/to/busybox-armhf ./tools/m7/build.sh
 FASTBOOT_SERIAL=... M7_BOOT_METHOD=flash ./tools/m7/bench.sh build/m7/boot.img

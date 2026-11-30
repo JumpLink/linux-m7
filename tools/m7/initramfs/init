@@ -121,6 +121,23 @@ if [ -e /m7-autoload-display ] && [ -x /bin/m7-modules-load ]; then
 	/bin/m7-modules-load &
 fi
 
+# The ACM console stays available for maintenance. The panel gets its own shell
+# only after fb0 exists; before that, writes to tty0 have no visible destination.
+start_local_console() {
+	i=0
+	while [ ! -e /dev/fb0 ] && [ "$i" -lt 300 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	[ -e /dev/fb0 ] || return 0
+	printf '\nHTC One M7 local console\n' > /dev/tty0
+	while true; do
+		/bin/busybox cttyhack /bin/busybox sh -l \
+			< /dev/tty0 > /dev/tty0 2>&1
+	done
+}
+start_local_console &
+
 while true; do
 	/bin/busybox sh -l < /dev/ttyGS0 > /dev/ttyGS0 2>&1
 done

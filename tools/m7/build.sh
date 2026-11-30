@@ -63,7 +63,7 @@ if [ -n "$wpa_config" ]; then
 	esac
 fi
 
-cmdline=${M7_CMDLINE:-"console=ttyGS0 root=/dev/ram0 rw init=/init loglevel=7 ignore_loglevel"}
+cmdline=${M7_CMDLINE:-"console=tty0 console=ttyGS0 root=/dev/ram0 rw init=/init loglevel=7 ignore_loglevel"}
 dtb_name=${M7_DTB:-qcom-apq8064-htc-m7ul}
 base=0x80600000
 kernel_offset=0x00008000

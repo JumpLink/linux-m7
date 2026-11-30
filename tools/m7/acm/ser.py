@@ -2,7 +2,7 @@
 """Tiny ACM shell helper: python3 m7-ser.py [--tty T] [--timeout S] 'command'"""
 import os, pathlib, select, sys, time, uuid
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from capture_serial import close_tty, configure_tty, find_m7_tty, verify_m7_identity  # noqa: E402
+from capture_serial import close_tty, configure_tty, find_m7_tty, verify_m7_identity, write_all  # noqa: E402
 
 
 def open_tty(tty):
@@ -37,7 +37,7 @@ def run(fd, cmd, timeout=30):
     tag = uuid.uuid4().hex[:8]
     done = f"M7DONE{tag}".encode()
     sink = bytearray()
-    os.write(fd, f"{cmd}\necho M7DONE{tag}:$?\n".encode())
+    write_all(fd, f"{cmd}\necho M7DONE{tag}:$?\n".encode())
     ok = read_until(fd, done + b":", timeout, sink)
     # wait for rc digits and newline
     read_until(fd, b"\r\n", 2, bytearray(sink[sink.rfind(done):]) if ok else bytearray())

@@ -24,6 +24,7 @@ from tools.m7.capture_serial import (
     parse_probe,
     shell_ready,
     verify_m7_identity,
+    write_all,
 )
 
 
@@ -403,6 +404,17 @@ if __name__ == "__main__":
 
 
 class TtyIdentityTest(unittest.TestCase):
+    def test_write_all_retries_eagain_and_partial_writes(self):
+        with (
+            mock.patch(
+                "tools.m7.capture_serial.os.write",
+                side_effect=[BlockingIOError(errno.EAGAIN, "again"), 2, 3],
+            ) as write,
+            mock.patch("tools.m7.capture_serial.select.select", return_value=([], [11], [])),
+        ):
+            write_all(11, b"hello")
+            self.assertEqual(write.call_count, 3)
+
     def test_eagain_is_transient(self):
         self.assertTrue(transient_tty_error(BlockingIOError(errno.EAGAIN, "again")))
 
@@ -442,7 +454,7 @@ class TtyIdentityTest(unittest.TestCase):
         marker = b"M7IDENTdeadbeef"
         with (
             mock.patch("tools.m7.capture_serial.uuid.uuid4") as uuid4,
-            mock.patch("tools.m7.capture_serial.os.write"),
+            mock.patch("tools.m7.capture_serial.os.write", return_value=4096),
             mock.patch("tools.m7.capture_serial.select.select", return_value=([11], [], [])),
             mock.patch(
                 "tools.m7.capture_serial.os.read",
@@ -456,7 +468,7 @@ class TtyIdentityTest(unittest.TestCase):
         marker = b"M7IDENTdeadbeef"
         with (
             mock.patch("tools.m7.capture_serial.uuid.uuid4") as uuid4,
-            mock.patch("tools.m7.capture_serial.os.write") as write,
+            mock.patch("tools.m7.capture_serial.os.write", return_value=4096) as write,
             mock.patch("tools.m7.capture_serial.select.select", return_value=([11], [], [])),
             mock.patch(
                 "tools.m7.capture_serial.os.read",
@@ -465,4 +477,4 @@ class TtyIdentityTest(unittest.TestCase):
         ):
             uuid4.return_value.hex = "deadbeef"
             self.assertFalse(verify_m7_identity(11, timeout=0.1))
-            self.assertIn(b"cat /proc/device-tree/model", write.call_args.args[1])
+            self.assertIn(b"cat /proc/device-tree/model", bytes(write.call_args.args[1]))

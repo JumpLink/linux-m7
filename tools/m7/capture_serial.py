@@ -58,10 +58,24 @@ def find_m7_tty(timeout=30.0):
         time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
 
+def write_all(fd, data):
+    """Write a complete command, retrying a nonblocking tty's EAGAIN."""
+    view = memoryview(data)
+    while view:
+        try:
+            written = os.write(fd, view)
+        except BlockingIOError:
+            select.select([], [fd], [], 0.2)
+            continue
+        if written <= 0:
+            raise OSError(errno.EIO, "short tty write")
+        view = view[written:]
+
+
 def verify_m7_identity(fd, timeout=5.0):
     """Refuse shell commands unless the open tty identifies as the M7."""
     marker = f"M7IDENT{uuid.uuid4().hex[:8]}".encode()
-    os.write(
+    write_all(
         fd,
         f"echo {marker}BEGIN; cat /proc/device-tree/model; echo {marker}END\n".encode(),
     )
@@ -339,7 +353,7 @@ def capture_console(
                 # A previous monitor may have left cat /proc/kmsg in the
                 # foreground. ISIG stays enabled so Ctrl-C interrupts it.
                 try:
-                    os.write(fd, b"\x03\n")
+                    write_all(fd, b"\x03\n")
                 except OSError as error:
                     if not transient_tty_error(error):
                         raise
@@ -357,7 +371,7 @@ def capture_console(
                 and now >= next_probe
             ):
                 try:
-                    os.write(fd, probe_command)
+                    write_all(fd, probe_command)
                 except OSError as error:
                     if not transient_tty_error(error):
                         raise

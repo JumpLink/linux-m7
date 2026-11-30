@@ -1823,7 +1823,7 @@ static int brcmf_sdio_dcmd_resp_wait(struct brcmf_sdio *bus, uint *condition,
 	int timeout = DCMD_RESP_TIMEOUT;
 
 	*pending = false;
-	pr_info("M7_WLAN_TRACE: ctrl_wait_enter condition=%u\n", *condition);
+	pr_debug("M7_WLAN_TRACE: ctrl_wait_enter condition=%u\n", *condition);
 	/* Wait until control frame is available */
 	add_wait_queue(&bus->dcmd_resp_wait, &wait);
 	set_current_state(TASK_INTERRUPTIBLE);
@@ -1836,8 +1836,8 @@ static int brcmf_sdio_dcmd_resp_wait(struct brcmf_sdio *bus, uint *condition,
 
 	set_current_state(TASK_RUNNING);
 	remove_wait_queue(&bus->dcmd_resp_wait, &wait);
-	pr_info("M7_WLAN_TRACE: ctrl_wait_done condition=%u timeout=%d pending=%d\n",
-		*condition, timeout, *pending);
+	pr_debug("M7_WLAN_TRACE: ctrl_wait_done condition=%u timeout=%d pending=%d\n",
+		 *condition, timeout, *pending);
 	if (!*condition && !*pending && !timeout)
 		brcmf_sdio_ctrl_timeout_snapshot(bus);
 
@@ -3037,8 +3037,8 @@ brcmf_sdio_bus_txctl(struct device *dev, unsigned char *msg, uint msglen)
 	int ret;
 
 	brcmf_dbg(TRACE, "Enter\n");
-	pr_info("M7_WLAN_TRACE: txctl_enter len=%u state=%d\n", msglen,
-		sdiodev->state);
+	pr_debug("M7_WLAN_TRACE: txctl_enter len=%u state=%d\n", msglen,
+		 sdiodev->state);
 	if (sdiodev->state != BRCMF_SDIOD_DATA) {
 		pr_info("M7_WLAN_TRACE: txctl_bad_state ret=-EIO\n");
 		return -EIO;
@@ -3075,7 +3075,7 @@ brcmf_sdio_bus_txctl(struct device *dev, unsigned char *msg, uint msglen)
 	else
 		bus->sdcnt.tx_ctlpkts++;
 
-	pr_info("M7_WLAN_TRACE: txctl_done ret=%d\n", ret);
+	pr_debug("M7_WLAN_TRACE: txctl_done ret=%d\n", ret);
 	return ret;
 }
 
@@ -3390,8 +3390,8 @@ brcmf_sdio_bus_rxctl(struct device *dev, unsigned char *msg, uint msglen)
 	else
 		bus->sdcnt.rx_ctlerrs++;
 
-	pr_info("M7_WLAN_TRACE: rxctl_done rxlen=%u timeleft=%d pending=%d\n",
-		rxlen, timeleft, pending);
+	pr_info_ratelimited("M7_WLAN_TRACE: rxctl_done rxlen=%u timeleft=%d pending=%d\n",
+			    rxlen, timeleft, pending);
 	return rxlen ? (int)rxlen : -ETIMEDOUT;
 }
 

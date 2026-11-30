@@ -1291,11 +1291,11 @@ static void mmci_start_data(struct mmci_host *host, struct mmc_data *data)
 		return;
 
 	/*
-	 * M7 probe: retain the CMD53 address without flooding the console when
-	 * brcmfmac repeats a transfer. The address distinguishes forward progress
-	 * from a retry of the same firmware or NVRAM window.
+	 * M7 probe: retain the CMD53 address for the 32-byte firmware and NVRAM
+	 * writes. Early register reads must not consume the rate-limit budget.
 	 */
-	if (host->mmc->card && mmc_card_sdio(host->mmc->card))
+	if (host->mmc->card && mmc_card_sdio(host->mmc->card) &&
+	    !(data->flags & MMC_DATA_READ) && host->size == 32)
 		pr_info_ratelimited("M7_MMC_TRACE: cmd=%u arg=%08x dir=%d size=%u clock=%u width=%u\n",
 				    host->mrq->cmd->opcode, host->mrq->cmd->arg,
 				    !!(data->flags & MMC_DATA_READ), host->size,

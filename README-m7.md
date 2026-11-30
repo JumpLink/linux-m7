@@ -80,13 +80,17 @@ SDIO error, consistent with a CCCR that advertises low speed without 4-bit
 block mode. Probe 104 enables SD high-speed timing, reports
 `new high speed SDIO card`, and completes firmware, NVRAM, CR4 and the live
 `wlan0` probe without an SDCC3 error. `MMCICLOCK` remains at 1 bit. The DTS keeps
-the proven 1-bit bus at 1 MHz. Association is not tested yet. Display, audio,
-Bluetooth, modem and cameras remain separate milestones. The camera has no
-mainline APQ8064 driver and is a separate long-term project.
+the proven 1-bit bus at 1 MHz. Probe 106 completed WPA2-PSK association and DHCP.
+Probe 126 verifies physical-panel output and opt-in automatic display load; the
+late host probe reports both framebuffer and WLAN. Audio, Bluetooth, modem and
+cameras remain separate milestones. The camera has no mainline APQ8064 driver
+and is a separate long-term project.
 
 The full history, current result and upstream candidates are recorded in
-`docs/m7-worklog.md`, `docs/m7-upstream-candidates.md` and
-`docs/m7-agent-log.md`.
+[`docs/m7-worklog.md`](docs/m7-worklog.md),
+[`docs/m7-upstream-candidates.md`](docs/m7-upstream-candidates.md) and
+[`docs/m7-agent-log.md`](docs/m7-agent-log.md). The German field report is in
+[`docs/m7-blog.md`](docs/m7-blog.md).
 
 ## Build
 

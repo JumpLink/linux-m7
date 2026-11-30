@@ -379,6 +379,22 @@ def capture_console(
                     continue
                 next_probe = now + 2
 
+            if (
+                fd is not None
+                and not dmesg_requested
+                and shell_ready(data)
+                and time.monotonic() >= deadline - min(2.0, duration / 2)
+            ):
+                try:
+                    os.write(fd, DMESG_COMMAND)
+                except OSError as error:
+                    if not transient_tty_error(error):
+                        raise
+                    disconnect()
+                    continue
+                dmesg_requested = True
+                deadline = time.monotonic() + 5
+
             remaining = max(0, deadline - time.monotonic())
             try:
                 readable, _, _ = select.select([fd], [], [], min(0.2, remaining))

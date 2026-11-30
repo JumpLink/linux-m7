@@ -232,6 +232,7 @@ def parse_probe(data):
 # EACCES: udev needs a moment to hand a fresh ttyACM node to the dialout group.
 TRANSIENT_TTY_ERRNOS = {
     errno.EACCES,
+    errno.EAGAIN,
     errno.EBUSY,
     errno.EIO,
     errno.ENODEV,

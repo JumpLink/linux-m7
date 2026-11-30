@@ -16,6 +16,7 @@ from tools.m7.capture_serial import (
     capture_console,
     close_tty,
     configure_tty,
+    transient_tty_error,
     find_m7_tty,
     has_complete_dmesg,
     host_probe_commands,
@@ -402,6 +403,9 @@ if __name__ == "__main__":
 
 
 class TtyIdentityTest(unittest.TestCase):
+    def test_eagain_is_transient(self):
+        self.assertTrue(transient_tty_error(BlockingIOError(errno.EAGAIN, "again")))
+
     def test_finder_ignores_other_acm_numbers_and_switch_order(self):
         properties = {
             "/dev/ttyACM0": {

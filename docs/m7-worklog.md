@@ -1111,6 +1111,13 @@ The ACM helpers now select the M7 by udev (`Gadget_Serial_v2.4` plus
 `HTC One M7 (m7ul)` from `/proc/device-tree/model` before shell commands.
 The late probe also supports `--require-display` / `M7_REQUIRE_DISPLAY=1`.
 
+The identity-aware `recycle.sh` also passed: it selected the M7, stopped the
+pet loop, waited for disconnect/reconnect without a key press, and the phone
+came back as `/dev/ttyACM0` after the switch changed the numbering. The first
+post-recycle capture hit a transient `EAGAIN` on write; `capture_serial.py` now
+treats it as retryable. The next live probe reports ready, display, WLAN,
+autoload and framebuffer size all good.
+
 ## Current result
 
 The port boots Mainline Linux to a USB CDC ACM shell, detects eMMC, preserves

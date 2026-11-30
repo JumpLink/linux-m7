@@ -1098,7 +1098,9 @@ initramfs reported the autoload request, started `m7-modules-load` in the
 background after `M7_READY`, and `/dev/fb0` existed without a manual
 `stage.sh`. A corrected late host probe reports `M7_DISPLAY_PRESENT=yes`,
 `M7_DISPLAY_AUTOLOAD=yes`, framebuffer size `1080,1920`, and
-`M7_WLAN_PRESENT=yes` (interface state `down`, as before association).
+`M7_WLAN_PRESENT=yes` (interface state `down`, as before association). The
+user confirmed the physical panel shows the expected four-band colour test
+after the automatic load, with no manual module step.
 
 The first Probe 126 bench capture was invalid: a USB switch assigned
 `/dev/ttyACM0` to an NVIDIA/Tegra device while the M7 was `/dev/ttyACM1`.

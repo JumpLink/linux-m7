@@ -120,7 +120,7 @@ that echoed keystrokes but executed nothing — the line discipline echoes wheth
 or not anyone reads. Nothing was recoverable over USB, and the boot had to be
 power-cycled into HBOOT.
 
-## The 132/133 reboot loop, found
+## The 132/133 reboot loop, and why switch_root is the wrong tool
 
 Probes 132 and 133 mounted the export, reached `SWITCH=yes`, and then rebooted
 ~17 times in 300 s without printing a single `M7_SWITCH_*` line. The pstore of
@@ -132,33 +132,51 @@ CPU: 0 UID: 0 PID: 1 Comm: init
 ```
 
 `0x7f00` is exit 127, "not found", and `Comm: init` is the initramfs script
-itself. `/bin` carries no `switch_root` link, so BusyBox resolves the applet
-through `/proc/self/exe` — and the handover moves `/proc` into the new root
-*before* the exec. With `/proc/self/exe` gone the shell cannot find the applet,
-PID 1 exits and the kernel panics. Reproduced outside the phone: with an empty
-`PATH`, `type switch_root` still resolves inside this BusyBox, which is only
-possible through that path.
+itself. `/bin` carries no `switch_root` link, so BusyBox resolved the applet
+through `/proc/self/exe` — and that handover moved `/proc` into the new root
+*before* the exec. With `/proc/self/exe` gone the shell could not find the
+applet, PID 1 exited and the kernel panicked.
+
+Naming the binary fixed that and exposed the deeper problem. Probe 139 called
+`/bin/busybox switch_root`, and the applet still refused. This root is
+`/dev/ram0`, an **initrd ramdisk**, not the rootfs/ramfs that `switch_root`
+expects — BusyBox's own source says so:
+
+```
+if (stfs.f_type != RAMFS_MAGIC && stfs.f_type != TMPFS_MAGIC)
+    bb_simple_error_msg_and_die("root filesystem is not ramfs/tmpfs");
+```
+
+and its notes add: "If you're *not* running out of init_ramfs (if for example
+you're using initrd instead), you probably shouldn't use switch_root because
+it's the wrong tool." Its failure leaves the fallback shell without `/dev`
+(moved away), so the shell loop could not even open `/dev/ttyGS0`, and the
+HBOOT watchdog reset the phone a few seconds later — a reset loop, not a panic.
+
+The handover therefore does what `switch_root` does, minus the assumptions:
+
+```sh
+for dir in proc sys dev; do
+	mkdir -p "/newroot/$dir"
+	mount --bind "/$dir" "/newroot/$dir"
+done
+/bin/busybox chroot /newroot /sbin/init
+```
+
+Bind, do not move: the initramfs keeps its `/dev`, so a failed handover still
+logs and still has a console. `chroot` keeps PID 1 as PID 1, and systemd's
+re-exec of `/proc/self/exe` lands on the new root's `/proc` — the real
+`/lib/systemd/systemd` this time. Verified by hand on probe 139: with the export
+mounted and the three binds in place, `chroot /newroot /sbin/init` ran and
+stayed alive until `timeout` killed it at 10 s.
 
 Two earlier explanations are withdrawn:
 
 - "systemd 257's `getopt()` skips `argv[0]`": `getopt()` never looks at
   `argv[0]`, every Debian boots through the `/sbin/init` symlink, and the string
-  `required argument missing` exists in no binary of this rootfs (systemd,
-  libsystemd-shared, libsystemd-core, libc) nor in the BusyBox.
+  `required argument missing` exists in no binary of this rootfs.
 - Probe 137's `/sbin/init` wrapper: it wrote into the shared export, was not
-  idempotent (a second boot would have moved the wrapper over the backup), and
-  would have hit the same 127.
-
-The handover now calls the binary by path and keeps a log channel open across
-the `/dev` move:
-
-```sh
-exec 8>/dev/kmsg 9>/dev/ttyGS0
-/bin/busybox switch_root /newroot /sbin/init
-```
-
-`M7_SWITCH_*` goes to both. The kernel console here is `tty0`, which the host
-cannot read; `/dev/kmsg` is what the pstore keeps.
+  idempotent, and was aimed at the wrong layer.
 
 ## What the chroot test can and cannot show
 

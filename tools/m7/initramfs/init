@@ -296,18 +296,25 @@ if [ "${netroot_switch:-0}" = 1 ]; then
 		echo "$*" >&8 2>/dev/null
 	}
 	switch_report "M7_SWITCH_BEGIN"
+	switch_report "M7_SWITCH_FSTYPE=$(head -n 1 /proc/mounts 2>/dev/null)"
 	switch_report "M7_SWITCH_INIT=$(ls -l /newroot/sbin/init 2>&1 | tr '\n' ' ')"
 	switch_report "M7_SWITCH_ROOT=$(ls /newroot 2>&1 | tr '\n' ' ')"
-	switch_report "M7_SWITCH_PROC=$(mount --move /proc /newroot/proc 2>&1; echo $?)"
-	switch_report "M7_SWITCH_SYS=$(mount --move /sys /newroot/sys 2>&1; echo $?)"
-	switch_report "M7_SWITCH_DEV=$(mount --move /dev /newroot/dev 2>&1; echo $?)"
+	# switch_root is the wrong tool here and always says so: this root is
+	# /dev/ram0, an initrd ramdisk, and the applet refuses anything that is not
+	# ramfs or tmpfs ("root filesystem is not ramfs/tmpfs"). That is the whole
+	# 132/133 panic (exit 127 was the missing /bin link on top). Bind the three
+	# pseudo filesystems into the new root instead of moving them, so the
+	# initramfs keeps its /dev and can still log if the handover fails, then
+	# chroot and exec /sbin/init with PID 1 unchanged.
+	for dir in proc sys dev; do
+		mkdir -p "/newroot/$dir"
+		switch_report "M7_SWITCH_BIND_$dir=$(mount --bind "/$dir" "/newroot/$dir" 2>&1; echo $?)"
+	done
 	switch_report "M7_SWITCH_END"
-	# switch_root is a busybox applet without a /bin link, so ash looks it up
-	# through /proc/self/exe — and /proc was just moved into the new root.
-	# Naming the binary directly is what probes 132/133 were missing: they died
-	# with exit 127 (0x7f00, "Attempted to kill init") before switch_root ran.
-	# No wrapper and no writes into the export: the rootfs is shared state.
-	/bin/busybox switch_root /newroot /sbin/init
+	# Named by path: applet lookup goes through /proc/self/exe, and naming the
+	# binary keeps the handover independent of that. No exec: chroot replaces
+	# its own image on success, and a failure stays here as a log line.
+	/bin/busybox chroot /newroot /sbin/init
 	switch_report "M7_SWITCH_FAILED=$?"
 fi
 

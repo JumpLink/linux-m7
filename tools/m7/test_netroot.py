@@ -121,7 +121,7 @@ class NetrootProbeTest(unittest.TestCase):
     def test_switch_root_needs_its_own_opt_in(self):
         # The handover is the only path that leaves the initramfs for the rootfs.
         opt_in = INIT.index("[ ! -e /m7-netroot-switch ]")
-        switch = INIT.index("/bin/busybox switch_root /newroot /sbin/init")
+        switch = INIT.index("/bin/busybox chroot /newroot /sbin/init")
         self.assertLess(opt_in, switch)
 
     def test_the_handover_is_a_second_independent_opt_in(self):
@@ -137,13 +137,29 @@ class NetrootProbeTest(unittest.TestCase):
 
     def test_handover_calls_the_applet_by_path(self):
         # 132/133 died with exit 127: /bin has no switch_root link, so ash
-        # resolves the applet through /proc/self/exe, and the handover moves
+        # resolves the applet through /proc/self/exe, and the handover moved
         # /proc into the new root first. The binary is named directly.
-        self.assertIn("/bin/busybox switch_root /newroot /sbin/init", INIT)
-        self.assertNotRegex(INIT, r"\bexec switch_root")
+        self.assertIn("/bin/busybox chroot /newroot /sbin/init", INIT)
+        self.assertNotRegex(INIT, r"\bexec (switch_root|chroot)")
         # No wrapper script and no writes into the shared export.
         self.assertNotIn("init.real", INIT)
         self.assertNotIn("> /newroot/sbin/init", INIT)
+
+    def test_switch_root_is_not_used_at_all(self):
+        # This root is /dev/ram0, an initrd ramdisk, and BusyBox's switch_root
+        # refuses anything that is not ramfs/tmpfs. Its own documentation says
+        # not to use it from an initrd. chroot keeps PID 1 and needs no such
+        # assumption.
+        self.assertNotIn("switch_root /newroot", INIT)
+        self.assertIn("/bin/busybox chroot /newroot /sbin/init", INIT)
+
+    def test_pseudo_filesystems_are_bound_not_moved(self):
+        # A moved /dev leaves the initramfs without a console, so a failed
+        # handover could neither log nor keep the shell (probe 139).
+        switch = INIT[INIT.index("if [ \"${netroot_switch:-0}\" = 1 ]; then"):]
+        self.assertIn('mount --bind "/$dir" "/newroot/$dir"', switch)
+        self.assertNotIn("mount --move", switch)
+        self.assertIn('for dir in proc sys dev; do', switch)
 
     def test_handover_keeps_a_channel_open_across_the_dev_move(self):
         # After the /dev move there is no /dev left to open a new fd on, and
@@ -151,13 +167,13 @@ class NetrootProbeTest(unittest.TestCase):
         self.assertIn("exec 8>/dev/kmsg 9>/dev/ttyGS0", INIT)
         self.assertIn('echo "$*" >&9', INIT)
         self.assertIn('echo "$*" >&8', INIT)
-        self.assertLess(INIT.index("exec 8>/dev/kmsg"), INIT.index("/bin/busybox switch_root"))
+        self.assertLess(INIT.index("exec 8>/dev/kmsg"), INIT.index("/bin/busybox chroot"))
 
     def test_handover_waits_for_the_complete_banner(self):
         # A switch before M7_READY_END would leave the host without evidence
         # of what the probe mounted.
         end = INIT.index('echo "M7_READY_END"')
-        switch = INIT.index("/bin/busybox switch_root /newroot /sbin/init")
+        switch = INIT.index("/bin/busybox chroot /newroot /sbin/init")
         self.assertLess(end, switch)
         self.assertIn('if [ "${netroot_switch:-0}" = 1 ]; then', INIT)
         self.assertIn("\t\tnetroot_switch=1\n", INIT)
@@ -166,7 +182,7 @@ class NetrootProbeTest(unittest.TestCase):
         # The panel driver only exists in the initramfs, so it has to be
         # loaded while PID 1 still runs from there.
         load = INIT.index("/bin/m7-modules-load\n")
-        switch = INIT.index("/bin/busybox switch_root")
+        switch = INIT.index("/bin/busybox chroot")
         self.assertLess(load, switch)
 
 

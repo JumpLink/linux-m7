@@ -10,7 +10,9 @@ set -euo pipefail
 # M7_AUTOLOAD_DISPLAY=1 loads display/panel modules in the background after the
 # ACM shell is ready; the default keeps the manual module loader.
 # M7_NETROOT=1 adds the USB NCM function and the network-root coordinates;
-# M7_NETROOT_BOOT=1 additionally hands PID 1 over to that root once it answers.
+# M7_NETROOT_SWITCH=1 additionally hands PID 1 over to that root once it
+# answers. The two are independent on purpose: mounting never implies handing
+# over, so a test image can prove the export without risking the boot.
 # M7_WPA_SUPPLICANT_CONF optionally embeds a WPA configuration from outside
 # this repository; its contents, path and hash never enter the build manifest.
 
@@ -221,7 +223,10 @@ if [ "${M7_NETROOT:-0}" = 1 ]; then
 	# One source for the marker file and the build manifest: a default that
 	# only reaches the image would leave the manifest lying about the export.
 	nfsroot=${M7_NFSROOT:-10.7.0.1:/export}
-	nfsopts=${M7_NFSOPTS:-vers=3,tcp,port=20490,mountport=20048,nolock,rsize=32768,wsize=32768,hard,timeo=50,retrans=2}
+	# soft, not hard: on a USB link that disappears a hard mount blocks the
+	# caller in the kernel forever, and a root that hangs is worse than one
+	# that returns EIO. The probe bounds every call anyway.
+	nfsopts=${M7_NFSOPTS:-vers=3,tcp,port=20490,mountport=20048,nolock,rsize=32768,wsize=32768,soft,timeo=50,retrans=5}
 	usb_ip=${M7_USB_IP:-10.7.0.2/24}
 	# mount.nfs resolves the server and passes addr=; the kernel resolves
 	# nothing on its own and rejects text options without a server address
@@ -232,12 +237,9 @@ if [ "${M7_NETROOT:-0}" = 1 ]; then
 	esac
 	printf 'root %s\nopts %s\nip %s\n' \
 		"$nfsroot" "$nfsopts" "$usb_ip" > "$initramfs/m7-netroot"
-	if [ "${M7_NETROOT_BOOT:-0}" = 1 ]; then
-		: > "$initramfs/m7-netroot-boot"
-	fi
-	# The switch_root is a second, independent opt-in. 132/133 had BOOT=1 and
-	# still rebooted in a loop before a single handover line was printed, so a
-	# test image can mount and prove the export without risking the loop.
+	# The switch_root is a second, independent opt-in. 132/133 mounted and
+	# rebooted in a loop before a single handover line was printed, so a test
+	# image can prove the export without risking the loop.
 	if [ "${M7_NETROOT_SWITCH:-0}" = 1 ]; then
 		: > "$initramfs/m7-netroot-switch"
 	fi
@@ -294,8 +296,8 @@ fi
 python3 - "$build" "$root" "$cmdline" "$dtb_name" "$ramdisk_offset" \
 	"${M7_EARLY_REBOOT_MODE:-0}" "${M7_DIAGNOSTIC_REBOOT:-0}" \
 	"${M7_WATCHDOG_PET:-0}" "${M7_AUTOLOAD_DISPLAY:-0}" \
-	"${M7_NETROOT:-0}" "${M7_NETROOT_BOOT:-0}" "${nfsroot:-}" \
-	"${nfsopts:-}" "${M7_NETROOT_SWITCH:-0}" <<'PY'
+	"${M7_NETROOT:-0}" "${nfsroot:-}" "${nfsopts:-}" \
+	"${M7_NETROOT_SWITCH:-0}" <<'PY'
 import datetime
 import hashlib
 import json
@@ -313,10 +315,9 @@ diagnostic_reboot = sys.argv[7] == "1"
 watchdog_pet = sys.argv[8] == "1"
 autoload_display = sys.argv[9] == "1"
 netroot = sys.argv[10] == "1"
-netroot_boot = sys.argv[11] == "1"
-nfsroot = sys.argv[12]
-nfsopts = sys.argv[13]
-netroot_switch = sys.argv[14] == "1"
+nfsroot = sys.argv[11]
+nfsopts = sys.argv[12]
+netroot_switch = sys.argv[13] == "1"
 wifi_tools_path = build / "wifi-tools.json"
 wifi_tools = json.loads(wifi_tools_path.read_text()) if wifi_tools_path.exists() else None
 
@@ -371,7 +372,6 @@ manifest = {
         "watchdog_pet": watchdog_pet,
         "autoload_display": autoload_display,
         "netroot": netroot,
-        "netroot_boot": netroot_boot,
         "netroot_switch": netroot_switch if netroot else False,
         "nfsroot": nfsroot if netroot else None,
         "nfsopts": nfsopts if netroot else None,

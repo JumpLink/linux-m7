@@ -57,14 +57,31 @@ class NetrootGadgetTest(unittest.TestCase):
 
 
 class NetrootProbeTest(unittest.TestCase):
-    def test_probe_reports_inside_the_ready_banner(self):
-        # The host capture only reads key=value lines between M7_READY_BEGIN
-        # and M7_READY_END, so the network-root evidence has to live there.
+    def test_probe_runs_after_the_banner_and_never_inside_it(self):
+        # Probe 136 hung with PID 1 inside the banner block: the export stopped
+        # answering during the mount, so the console echoed but executed
+        # nothing. The banner must be complete before the export is touched.
         begin = INIT.index('echo "M7_READY_BEGIN"')
-        probe = INIT.index("\tnetroot_probe\n")
         end = INIT.index('echo "M7_READY_END"')
-        self.assertLess(begin, probe)
-        self.assertLess(probe, end)
+        banner = INIT[begin:end]
+        self.assertNotIn("netroot_probe", banner)
+        self.assertLess(end, INIT.index("netroot_probe > /tmp/m7-netroot.out"))
+
+    def test_probe_is_bounded_and_the_shell_survives_a_stalled_export(self):
+        start = INIT.index("if [ -e /m7-netroot ]; then\n\trm -f /tmp/m7-netroot.out")
+        block = INIT[start:INIT.index("\nfi\n", start)]
+        # Bounded wait, then continue regardless: a stalled mount may never
+        # decide whether the maintenance shell starts.
+        self.assertIn('while [ ! -e /tmp/m7-netroot.rc ] && [ "$i" -lt 600 ]', block)
+        self.assertIn('echo "M7_NETROOT_TIMEOUT=$netroot_timeout"', block)
+        self.assertIn("netroot_timeout=yes", block)
+        self.assertNotIn("while true", block)
+
+    def test_every_nfs_call_is_bounded(self):
+        probe = function("netroot_probe() {")
+        self.assertIn('timeout 15 /bin/m7-rootmount "$M7_NFSROOT" /newroot', probe)
+        self.assertIn("timeout 20 dd if=/newroot", probe)
+        self.assertIn("timeout 20 chroot /newroot", probe)
 
     def test_probe_is_inert_without_the_marker(self):
         self.assertIn("[ -e /m7-netroot ] || return 0", INIT)
@@ -73,7 +90,14 @@ class NetrootProbeTest(unittest.TestCase):
         self.assertIn('/bin/m7-rootmount "$M7_NFSROOT" /newroot "$M7_NFSOPTS"', INIT)
         self.assertIn('ip addr add "$M7_USB_IP" dev usb0', INIT)
         self.assertIn('echo "M7_NETROOT_CARRIER=', INIT)
-        self.assertIn('echo "M7_NETROOT_CHROOT=$?"', INIT)
+        # The status has to come from chroot itself, not from a pipe's tail.
+        self.assertIn('echo "M7_NETROOT_CHROOT=$chroot_rc"', INIT)
+
+    def test_the_probe_writes_nothing_into_the_export(self):
+        # The export is shared state that every boot and every test image sees.
+        probe = function("netroot_probe() {")
+        self.assertNotIn("> /newroot/", probe)
+        self.assertIn("> /tmp/m7-init-version.txt", probe)
 
     def test_the_probe_touches_no_framebuffer_and_reports_status_not_text(self):
         # A write to /dev/fb0 is visible on the physical panel; the probe only
@@ -84,7 +108,7 @@ class NetrootProbeTest(unittest.TestCase):
         self.assertNotRegex(probe, r"(dd|cat|echo).*>\s*/dev/fb0")
         self.assertIn("M7_NETROOT_READ=$?", probe)
         # The chroot's output must not reach the console the panel shell opens.
-        self.assertRegex(probe, r"chroot /newroot /lib/systemd/systemd[^\n]*>")
+        self.assertRegex(probe, r"chroot /newroot /lib/systemd/systemd[^\n]*\n[^\n]*> /tmp/")
 
     def test_a_failed_export_keeps_the_maintenance_shell(self):
         probe = function("netroot_probe() {")
@@ -97,7 +121,7 @@ class NetrootProbeTest(unittest.TestCase):
     def test_switch_root_needs_its_own_opt_in(self):
         # The handover is the only path that leaves the initramfs for the rootfs.
         opt_in = INIT.index("[ ! -e /m7-netroot-switch ]")
-        switch = INIT.index("exec switch_root /newroot /sbin/init")
+        switch = INIT.index("/bin/busybox switch_root /newroot /sbin/init")
         self.assertLess(opt_in, switch)
 
     def test_the_handover_is_a_second_independent_opt_in(self):
@@ -111,30 +135,38 @@ class NetrootProbeTest(unittest.TestCase):
         opt_in = INIT.index("[ ! -e /m7-netroot-switch ]")
         self.assertLess(mount, opt_in)
 
-    def test_handover_installs_the_systemd_wrapper(self):
-        # switch_root execs /sbin/init with argv[0]="/sbin/init"; systemd 257
-        # skips that non-option argument and dies with "required argument
-        # missing". The wrapper passes --system explicitly.
-        self.assertIn("mv /newroot/sbin/init /newroot/sbin/init.real", INIT)
-        self.assertIn("exec /lib/systemd/systemd --system", INIT)
-        wrapper = INIT.index("mv /newroot/sbin/init")
-        switch = INIT.index("exec switch_root /newroot /sbin/init")
-        self.assertLess(wrapper, switch)
+    def test_handover_calls_the_applet_by_path(self):
+        # 132/133 died with exit 127: /bin has no switch_root link, so ash
+        # resolves the applet through /proc/self/exe, and the handover moves
+        # /proc into the new root first. The binary is named directly.
+        self.assertIn("/bin/busybox switch_root /newroot /sbin/init", INIT)
+        self.assertNotRegex(INIT, r"\bexec switch_root")
+        # No wrapper script and no writes into the shared export.
+        self.assertNotIn("init.real", INIT)
+        self.assertNotIn("> /newroot/sbin/init", INIT)
+
+    def test_handover_keeps_a_channel_open_across_the_dev_move(self):
+        # After the /dev move there is no /dev left to open a new fd on, and
+        # the kernel console is tty0, which the host cannot read.
+        self.assertIn("exec 8>/dev/kmsg 9>/dev/ttyGS0", INIT)
+        self.assertIn('echo "$*" >&9', INIT)
+        self.assertIn('echo "$*" >&8', INIT)
+        self.assertLess(INIT.index("exec 8>/dev/kmsg"), INIT.index("/bin/busybox switch_root"))
 
     def test_handover_waits_for_the_complete_banner(self):
         # A switch before M7_READY_END would leave the host without evidence
         # of what the probe mounted.
         end = INIT.index('echo "M7_READY_END"')
-        switch = INIT.index("exec switch_root /newroot /sbin/init")
+        switch = INIT.index("/bin/busybox switch_root /newroot /sbin/init")
         self.assertLess(end, switch)
         self.assertIn('if [ "${netroot_switch:-0}" = 1 ]; then', INIT)
-        self.assertIn("\tnetroot_switch=1\n", INIT)
+        self.assertIn("\t\tnetroot_switch=1\n", INIT)
 
     def test_modules_load_before_the_handover(self):
         # The panel driver only exists in the initramfs, so it has to be
         # loaded while PID 1 still runs from there.
         load = INIT.index("/bin/m7-modules-load\n")
-        switch = INIT.index("exec switch_root")
+        switch = INIT.index("/bin/busybox switch_root")
         self.assertLess(load, switch)
 
 
@@ -142,8 +174,11 @@ class NetrootBuildTest(unittest.TestCase):
     def test_netroot_is_opt_in(self):
         self.assertIn('if [ "${M7_NETROOT:-0}" = 1 ]; then', BUILD)
         self.assertIn('> "$initramfs/m7-netroot"', BUILD)
-        self.assertIn('if [ "${M7_NETROOT_BOOT:-0}" = 1 ]; then', BUILD)
-        self.assertIn(': > "$initramfs/m7-netroot-boot"', BUILD)
+        self.assertIn('if [ "${M7_NETROOT_SWITCH:-0}" = 1 ]; then', BUILD)
+        # A marker that no code reads is a lie in the manifest: the handover
+        # has exactly one opt-in, the switch marker.
+        self.assertNotIn("m7-netroot-boot", BUILD)
+        self.assertNotIn("netroot_boot", BUILD)
 
     def test_helper_is_built_installed_and_hashed(self):
         self.assertIn("$root/tools/m7/rootmount.c", BUILD)
@@ -155,8 +190,12 @@ class NetrootBuildTest(unittest.TestCase):
 
     def test_manifest_records_the_export(self):
         self.assertIn('"netroot": netroot,', BUILD)
-        self.assertIn('"netroot_boot": netroot_boot,', BUILD)
+        self.assertIn('"netroot_switch": netroot_switch if netroot else False,', BUILD)
         self.assertIn('"nfsroot": nfsroot if netroot else None,', BUILD)
+
+    def test_mount_options_are_soft_by_default(self):
+        # A hard mount on a link that disappears blocks in the kernel forever.
+        self.assertIn("soft,timeo=50,retrans=5}", BUILD)
 
     def test_the_mount_options_carry_the_server_address(self):
         # The kernel NFS client resolves no names: mount(2) with text options

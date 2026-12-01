@@ -67,24 +67,25 @@ that looks like a firewall problem.
 Build an image with the network-root coordinates and, separately, the handover:
 
 ```sh
-M7_NETROOT=1 M7_NETROOT_BOOT=1 ./tools/m7/build.sh build/m7
+M7_NETROOT=1 ./tools/m7/build.sh build/m7                # mount and prove only
+M7_NETROOT=1 M7_NETROOT_SWITCH=1 ./tools/m7/build.sh build/m7
 ```
 
 - `M7_NETROOT=1` adds the NCM function and writes `/m7-netroot` with the export,
   the mount options and the phone address.
-- `M7_NETROOT_BOOT=1` additionally writes `/m7-netroot-boot`. Without it the
-  initramfs mounts the export, proves it with a chroot exec and a read, unmounts
-  it and drops back to the maintenance shell.
 - `M7_NETROOT_SWITCH=1` is the second, independent opt-in and writes
-  `/m7-netroot-switch`. Only that image calls `switch_root`; without it the
-  initramfs mounts, proves and stays. Probes 132/133 had `BOOT=1` and rebooted
-  in a loop before printing a single `M7_SWITCH_*` line, so mounting must not
-  imply handing over.
+  `/m7-netroot-switch`. Only that image hands PID 1 over; without it the
+  initramfs mounts, proves and stays. Mounting never implies handing over.
 
-The probe reports inside the `M7_READY` banner, so the normal host capture keeps
-working:
+The probe runs **after** `M7_READY_END` and in the background: PID 1 waits for it
+at most 60 s and starts the maintenance shell regardless. Every network call is
+bounded (`timeout 15` around the mount, `timeout 20` around the read and the
+chroot). The evidence then arrives as a second block:
 
 ```
+M7_NETROOT_BEGIN
+M7_NETROOT_ROOT=10.7.0.1:/export
+M7_NETROOT_OPTS=addr=10.7.0.1,vers=3,...
 M7_NETROOT_USB0=yes
 M7_NETROOT_ADDR=10.7.0.2/24
 M7_NETROOT_CARRIER=1
@@ -93,69 +94,80 @@ M7_NETROOT_OSRELEASE=PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
 M7_NETROOT_INIT=yes
 M7_NETROOT_READ=0
 M7_NETROOT_CHROOT=0
-M7_NETROOT_FB0=yes
+M7_NETROOT_SYSTEMD=systemd 257 (257.13-1~deb13u1)
 M7_NETROOT_SWITCH=no
+M7_NETROOT_END
+M7_NETROOT_TIMEOUT=no
+M7_NETROOT_RC=2
 ```
 
 `READ` and `CHROOT` are exit statuses, not text: the chroot's stdout goes to
 whatever console the panel shell opens, and a write to `/dev/fb0` would be
 visible on the panel. The KMS smoke test owns the display, so the probe only
-tests for the node.
+tests for the node. `RC` is 0 for "handover requested", 2 for "mounted, no
+handover", 1 for "failed", 124 for "still busy after the bound".
 
-## When the handover reboots instead
+The probe writes nothing into the export. It is shared state that every boot and
+every test image sees, so a probe that edits it turns one boot's experiment into
+the next boot's starting point.
 
-Probe 132 and 133 both reached `M7_READY_END` with `SWITCH=yes` and then
-rebooted ~17 times in 300 s without printing a single `M7_SWITCH_*` line. With
-`panic=5` the kernel reboots before the console drains, so the pstore is the
-only witness and the banner cannot say where it died.
+## Why the banner comes first
 
-The next image therefore separates the two decisions (`M7_NETROOT_SWITCH=0`):
-it mounts and proves the export and stays in the maintenance shell, where the
-handover can be attempted by hand and its failure read directly.
+Probe 136 hung in exactly the opposite arrangement. The probe ran inside the
+`{ ... } > /dev/ttyGS0` banner block, the export stopped answering in the mount,
+and PID 1 sat there forever. The host saw a gadget that enumerated and a console
+that echoed keystrokes but executed nothing — the line discipline echoes whether
+or not anyone reads. Nothing was recoverable over USB, and the boot had to be
+power-cycled into HBOOT.
 
-The handover runs after `M7_READY_END`: `switch_root` moves `/proc`, `/sys` and
-`/dev`, and systemd becomes PID 1. `M7_NETROOT_SWITCH=no` means the shell stays.
+## The 132/133 reboot loop, found
 
-## The panic, found
-
-Probe 134 stayed in the shell and made the cause visible without a handover:
+Probes 132 and 133 mounted the export, reached `SWITCH=yes`, and then rebooted
+~17 times in 300 s without printing a single `M7_SWITCH_*` line. The pstore of
+that boot (read during probe 134) ends with:
 
 ```
 Kernel panic - not syncing: Attempted to kill init! exitcode=0x00007f00
 CPU: 0 UID: 0 PID: 1 Comm: init
 ```
 
-`/sbin/init` is a symlink to `../lib/systemd/systemd`, and `switch_root` execs it
-with argv identical to the initramfs shell's. systemd 257 on this rootfs exits
-with `init: required argument missing.` in that position — verified by running
-the same binary through `chroot(1)` with PID 1 still alive, where the failure
-costs a log line instead of the boot. `chroot /newroot /sbin/init --version`
-prints `systemd 257 (257.13-1~deb13u1)`, so the tree and the loader are fine.
+`0x7f00` is exit 127, "not found", and `Comm: init` is the initramfs script
+itself. `/bin` carries no `switch_root` link, so BusyBox resolves the applet
+through `/proc/self/exe` — and the handover moves `/proc` into the new root
+*before* the exec. With `/proc/self/exe` gone the shell cannot find the applet,
+PID 1 exits and the kernel panics. Reproduced outside the phone: with an empty
+`PATH`, `type switch_root` still resolves inside this BusyBox, which is only
+possible through that path.
 
-The next probe therefore reports `M7_NETROOT_CHROOT` from `--version` and only
-hands over when `/m7-netroot-switch` exists.
+Two earlier explanations are withdrawn:
+
+- "systemd 257's `getopt()` skips `argv[0]`": `getopt()` never looks at
+  `argv[0]`, every Debian boots through the `/sbin/init` symlink, and the string
+  `required argument missing` exists in no binary of this rootfs (systemd,
+  libsystemd-shared, libsystemd-core, libc) nor in the BusyBox.
+- Probe 137's `/sbin/init` wrapper: it wrote into the shared export, was not
+  idempotent (a second boot would have moved the wrapper over the backup), and
+  would have hit the same 127.
+
+The handover now calls the binary by path and keeps a log channel open across
+the `/dev` move:
+
+```sh
+exec 8>/dev/kmsg 9>/dev/ttyGS0
+/bin/busybox switch_root /newroot /sbin/init
+```
+
+`M7_SWITCH_*` goes to both. The kernel console here is `tty0`, which the host
+cannot read; `/dev/kmsg` is what the pstore keeps.
 
 ## What the chroot test can and cannot show
 
 With PID 1 alive, `chroot /newroot /lib/systemd/systemd --version` prints
 `systemd 257 (257.13-1~deb13u1)` and exits 0, while `--system` exits 1 without a
-single byte on the console. That is not a broken rootfs: `switch_root` execs
-`/sbin/init` with the same argv[0] string, and systemd 257's `getopt()` skips a
-non-option argv[0], so it never sees the `--system` it needs. The handover is the
-only place where that argument list is under our control, so the chroot can
-prove the tree and the loader but never the init.
-
-The handover therefore has to pass the option explicitly. `switch_root` execs
-`/sbin/init` with argv[0] `/sbin/init`; a wrapper that execs the real binary
-with `--system` fixes it without touching the rootfs:
-
-```sh
-exec switch_root /newroot /sbin/init --system
-```
-
-is not possible (switch_root takes the init path only), so the next probe
-installs `/sbin/init` as a tiny static wrapper that execs
-`/lib/systemd/systemd --system` and hands over to that.
+byte on the console: systemd re-executes `/proc/self/exe` when it becomes PID 1,
+and in a chroot that path is still the initramfs BusyBox. The chroot therefore
+proves the tree and the loader, never the init. It is a smoke test, not a
+prediction of the handover.
 
 ## Addresses and limits
 
@@ -167,9 +179,11 @@ installs `/sbin/init` as a tiny static wrapper that execs
 | NFS | TCP 20490, mountd TCP 20048, `vers=3,nolock` |
 | server access | `rw,no_root_squash,insecure` |
 
-The mount uses `hard`, so the phone stalls instead of continuing on a broken
-wire. That is deliberate for a root filesystem; the initramfs path is protected
-by the marker file and by the banner.
+The default mount options are `soft,timeo=50,retrans=5`. A `hard` mount blocks
+the caller in the kernel for as long as the wire is down, and a root that hangs
+is worse than one that returns `EIO`: with systemd as PID 1 a frozen root costs
+a power cycle. `M7_NFSOPTS` overrides this, and the probe bounds every call
+either way.
 
 `addr=10.7.0.1` is not decoration. The kernel NFS client resolves no names of
 its own, so `mount(2)` with text options returns `EINVAL` until the server

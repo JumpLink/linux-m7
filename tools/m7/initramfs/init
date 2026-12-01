@@ -88,9 +88,10 @@ if [ ! -e /dev/ttyGS0 ] && [ -e /m7-diag-reboot ]; then
 	reboot -f
 fi
 
-# A network root is opt-in per image. PID 1 stays in the initramfs until the
-# export answers, so a missing or slow server only delays boot and never costs
-# the maintenance shell.
+# A network root is opt-in per image. The probe runs in the background and PID 1
+# waits for it only up to a bound, because an export that stops answering must
+# never cost the maintenance shell: probe 136 hung in the mount with PID 1
+# inside the banner block and the console echoed but executed nothing.
 netroot_read_config() {
 	M7_NFSROOT=
 	M7_NFSOPTS=
@@ -134,14 +135,17 @@ netroot_probe() {
 	echo "M7_NETROOT_CARRIER=$(cat /sys/class/net/usb0/carrier 2>/dev/null)"
 	mkdir -p /newroot
 	i=0
-	while [ "$i" -lt 15 ]; do
-		if /bin/m7-rootmount "$M7_NFSROOT" /newroot "$M7_NFSOPTS"; then
+	while [ "$i" -lt 6 ]; do
+		# timeout bounds a mount whose server vanished: mount(2) can wait in
+		# the kernel for as long as the wire is down, and an unbounded wait is
+		# exactly the 136 hang. The helper is named by path, not as an applet.
+		if timeout 15 /bin/m7-rootmount "$M7_NFSROOT" /newroot "$M7_NFSOPTS"; then
 			break
 		fi
 		i=$((i + 1))
 		sleep 1
 	done
-	if [ "$i" -ge 15 ]; then
+	if [ "$i" -ge 6 ]; then
 		echo "M7_NETROOT_MOUNT=fail"
 		echo "M7_NETROOT_END"
 		return 1
@@ -153,22 +157,26 @@ netroot_probe() {
 	else
 		echo "M7_NETROOT_INIT=no"
 	fi
-	dd if=/newroot/usr/lib/arm-linux-gnueabihf/libc.so.6 of=/dev/null \
+	timeout 20 dd if=/newroot/usr/lib/arm-linux-gnueabihf/libc.so.6 of=/dev/null \
 		bs=65536 2>/dev/null
 	echo "M7_NETROOT_READ=$?"
 	# 132/133 rebooted in a loop before printing one M7_SWITCH_* line. The
-	# pstore showed PID 1 dying with "required argument missing": /sbin/init
-	# is a symlink, so execve("/sbin/init") gives argv[0] the same string and
-	# systemd 257's getopt() skips it as a non-option argument. Run the real
-	# binary by its own path instead, which does start (systemd 257), and keep
-	# PID 1 alive so a failure costs a log line instead of the boot.
-	chroot /newroot /lib/systemd/systemd --version 2>&1 | head -n 1 \
-		> /newroot/var/log/m7-init-version.txt
-	echo "M7_NETROOT_CHROOT=$?"
+	# pstore showed PID 1 dying with exit 127 while /bin has no switch_root
+	# link: ash resolves such an applet through /proc/self/exe, and the
+	# handover moves /proc into the new root first. That happens later, after
+	# the banner; here the chroot only proves the tree and the loader. Run the
+	# real binary by its own path, write nothing into the export, and keep the
+	# result in the initramfs.
+	timeout 20 chroot /newroot /lib/systemd/systemd --version \
+		> /tmp/m7-init-version.txt 2>&1
+	chroot_rc=$?
+	echo "M7_NETROOT_CHROOT=$chroot_rc"
+	echo "M7_NETROOT_SYSTEMD=$(head -n 1 /tmp/m7-init-version.txt 2>/dev/null)"
 	if [ ! -e /m7-netroot-switch ]; then
 		echo "M7_NETROOT_SWITCH=no"
 		echo "M7_NETROOT_END"
-		return 0
+		# 2 means "mounted, but this image did not ask for the handover".
+		return 2
 	fi
 	# The display and panel drivers are modules and only the initramfs carries
 	# them, so they have to be loaded while PID 1 still runs here.
@@ -183,18 +191,16 @@ netroot_probe() {
 	echo "M7_NETROOT_FB0=$([ -e /dev/fb0 ] && echo yes || echo no)"
 	echo "M7_NETROOT_SWITCH=yes"
 	echo "M7_NETROOT_END"
-	# The handover happens after the banner, so the host capture sees a
-	# complete probe and PID 1 leaves the initramfs only once it was reported.
-	netroot_switch=1
+	# 0 means "mounted and asked to hand over". The handover itself happens
+	# after this background probe finished, so PID 1 can still time out and
+	# keep the shell.
+	return 0
 }
 
 {
 	echo
 	echo "HTC One M7, mainline Linux"
 	echo "M7_READY_BEGIN"
-	# Inside the banner so the host capture parses the network-root evidence
-	# together with the rest of the probe.
-	netroot_probe
 	echo "M7_KERNEL=$(uname -r)"
 	echo "M7_CMDLINE=$(cat /proc/cmdline)"
 	echo "M7_DT_MODEL=$(cat /proc/device-tree/model)"
@@ -240,31 +246,69 @@ netroot_probe() {
 	echo
 } > /dev/ttyGS0 2>&1
 
+# The banner is complete before the export is touched, so a stalled server can
+# never hide the probe evidence. The probe runs in the background and PID 1
+# waits for it only up to a bound; whatever happens, the shell below starts.
+if [ -e /m7-netroot ]; then
+	rm -f /tmp/m7-netroot.out /tmp/m7-netroot.rc
+	( netroot_probe > /tmp/m7-netroot.out 2>&1; echo "$?" > /tmp/m7-netroot.rc ) &
+	probe_pid=$!
+	i=0
+	while [ ! -e /tmp/m7-netroot.rc ] && [ "$i" -lt 600 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	if [ -e /tmp/m7-netroot.rc ]; then
+		netroot_rc=$(cat /tmp/m7-netroot.rc)
+		netroot_timeout=no
+	else
+		# Still inside a mount that does not return: say so, keep the shell,
+		# and let the child finish on its own. Never wait for it.
+		kill "$probe_pid" 2>/dev/null
+		netroot_rc=124
+		netroot_timeout=yes
+	fi
+	{
+		cat /tmp/m7-netroot.out 2>/dev/null
+		echo "M7_NETROOT_TIMEOUT=$netroot_timeout"
+		echo "M7_NETROOT_RC=$netroot_rc"
+	} > /dev/ttyGS0 2>&1
+	{
+		cat /tmp/m7-netroot.out 2>/dev/null
+		echo "M7_NETROOT_TIMEOUT=$netroot_timeout"
+		echo "M7_NETROOT_RC=$netroot_rc"
+	} > /dev/kmsg 2>/dev/null
+	if [ "$netroot_rc" = 0 ]; then
+		netroot_switch=1
+	fi
+fi
+
 # The mounted root is already reported, so the handover cannot hide a failure
-# in the probe. Everything below only runs when the banner said SWITCH=yes.
+# in the probe. Everything below only runs when the probe said SWITCH=yes.
 if [ "${netroot_switch:-0}" = 1 ]; then
 	# PID 1 is about to disappear, and with panic=5 the next line may reboot
-	# before the banner is even read. Say the steps out loud: 132 looped 17
-	# times and left nothing else to read.
-	echo "M7_SWITCH_BEGIN"
-	echo "M7_SWITCH_PROC=$(mount --move /proc /newroot/proc 2>&1; echo $?)"
-	echo "M7_SWITCH_SYS=$(mount --move /sys /newroot/sys 2>&1; echo $?)"
-	echo "M7_SWITCH_DEV=$(mount --move /dev /newroot/dev 2>&1; echo $?)"
-	echo "M7_SWITCH_INIT=$(ls -l /newroot/sbin/init 2>&1 | tr '\n' ' ')"
-	echo "M7_SWITCH_ROOT=$(ls /newroot 2>&1 | tr '\n' ' ')"
-	echo "M7_SWITCH_END"
-	# switch_root execs /sbin/init with argv[0]="/sbin/init". systemd 257's
-	# getopt() skips that non-option argument and exits with "required argument
-	# missing" (pstore, probes 132/133). A wrapper that execs the real binary
-	# with --system gives it the argument it needs; the rootfs stays untouched.
-	if [ -x /newroot/lib/systemd/systemd ]; then
-		mv /newroot/sbin/init /newroot/sbin/init.real
-		printf '#!/bin/sh\nexec /lib/systemd/systemd --system "$@"\n' \
-			> /newroot/sbin/init
-		chmod 0755 /newroot/sbin/init
-		echo "M7_SWITCH_WRAPPER=$(ls -l /newroot/sbin/init | tr '\n' ' ')"
-	fi
-	exec switch_root /newroot /sbin/init
+	# before anything is read. Say the steps out loud on both channels the host
+	# can read: the kernel console (tty0 here) is not one of them. The fds are
+	# opened now because the /dev move below leaves no /dev to open them on.
+	exec 8>/dev/kmsg 9>/dev/ttyGS0
+	switch_report() {
+		echo "$*" >&9 2>/dev/null
+		echo "$*" >&8 2>/dev/null
+	}
+	switch_report "M7_SWITCH_BEGIN"
+	switch_report "M7_SWITCH_INIT=$(ls -l /newroot/sbin/init 2>&1 | tr '\n' ' ')"
+	switch_report "M7_SWITCH_ROOT=$(ls /newroot 2>&1 | tr '\n' ' ')"
+	switch_report "M7_SWITCH_PROC=$(mount --move /proc /newroot/proc 2>&1; echo $?)"
+	switch_report "M7_SWITCH_SYS=$(mount --move /sys /newroot/sys 2>&1; echo $?)"
+	switch_report "M7_SWITCH_DEV=$(mount --move /dev /newroot/dev 2>&1; echo $?)"
+	switch_report "M7_SWITCH_END"
+	# switch_root is a busybox applet without a /bin link, so ash looks it up
+	# through /proc/self/exe — and /proc was just moved into the new root.
+	# Naming the binary directly is what probes 132/133 were missing: they died
+	# with exit 127 (0x7f00, "Attempted to kill init") before switch_root ran.
+	# No wrapper and no writes into the export: the rootfs is shared state.
+	/bin/busybox switch_root /newroot /sbin/init
+	switch_report "M7_SWITCH_FAILED=$?"
 fi
 
 # Only an explicitly requested autoload reaches this point. Keep it in the

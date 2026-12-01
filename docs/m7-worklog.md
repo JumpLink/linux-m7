@@ -1750,3 +1750,44 @@ See also:
 
 - `docs/m7-upstream-candidates.md`
 - `docs/m7-agent-log.md`
+
+### 2026-12-01: Probe 138 makes the shell independent of the export
+
+Probes 131 through 137 tried to hand PID 1 over to a Debian trixie armhf root
+served over USB NCM and NFSv3 (`tools/m7/netroot/`, `docs/m7-netroot.md`).
+Probe 131 proved the mount on hardware: `M7_NETROOT_USB0=yes`, `ADDR=10.7.0.2/24`,
+`CARRIER=1`, `MOUNT=ok`, `OSRELEASE=Debian GNU/Linux 13 (trixie)`, `READ=0`,
+`CHROOT=0`, `FB0=yes`.
+
+Probes 132 and 133 mounted the export and rebooted ~17 times in 300 s before a
+single `M7_SWITCH_*` line. The pstore of that boot ends with
+`Kernel panic - not syncing: Attempted to kill init! exitcode=0x00007f00` and
+`Comm: init`. `0x7f00` is exit 127, and `/bin` carries no `switch_root` link, so
+ash resolves the applet through `/proc/self/exe` — which the handover moves into
+the new root first. The earlier explanation (systemd 257 skipping `argv[0]` in
+`getopt()`) is withdrawn: `getopt()` never reads `argv[0]`, every Debian boots
+through the `/sbin/init` symlink, and the string `required argument missing`
+exists in no binary of the rootfs or the BusyBox.
+
+Probe 136 lost the console instead: the probe ran inside the banner block, the
+export stopped answering in the mount, and PID 1 sat there. The gadget
+enumerated and the console echoed keystrokes but executed nothing, and neither
+`reboot -f` nor `reboot-bootloader` could reach the device. Probe 137's
+`/sbin/init` wrapper was withdrawn with it: it wrote into the shared export, was
+not idempotent, and would have hit the same exit 127.
+
+Commit `cec43bf3e` bounds the path: the probe runs after `M7_READY_END` in the
+background, PID 1 waits at most 60 s, every network call has a `timeout`, the
+probe writes nothing into the export, mount options default to `soft`, and the
+handover calls `/bin/busybox switch_root` with `ttyGS0` and `/dev/kmsg` fds
+opened before the `/dev` move. The dead `m7-netroot-boot` marker is gone; the
+switch marker is the only handover opt-in.
+
+Probe 138 is the same kernel with `M7_NETROOT=0`: a maintenance shell that never
+touches the network. Its 15,562,752-byte `boot.img` has SHA-256
+`a485903ab73d4caea9d065df4065eab963ad2679bf8718652323497a8db064bf`. Probe 139
+carries `M7_NETROOT=1 M7_NETROOT_SWITCH=1` and SHA-256
+`35a1625c5fe4bf4fb5a00e9a22990c0f0d167d4037268b8a8677e3c9fdbb837a`.
+
+All 200 Python tests, `sh -n`/`bash -n` and `git diff --check` pass; the signed
+commit is pushed to `origin/m7`.

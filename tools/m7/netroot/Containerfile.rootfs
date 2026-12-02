@@ -101,6 +101,27 @@ RUN systemctl enable m7-wdtpet.service m7-kms-selftest.service \
  && systemctl enable getty@tty1.service serial-getty@ttyGS0.service \
  && systemctl set-default multi-user.target
 
+# The eMMC runs in PIO mode on a 1-bit bus under mainline and reports read
+# errors at boot. udev's blkid scan of its ~40 partitions then hangs in
+# mmc_blk_rw_wait and hung_task_panic resets the phone after ~240 s (probe
+# 144). The network root does not need it: no probe (59) and no inotify watch,
+# which 60-block.rules turns on, so the 61 rule has to come after it.
+RUN printf '%s\n' \
+      '# M7 eMMC: no blkid probe until the mmc host works (probe 144 hung_task).' \
+      'SUBSYSTEM=="block", KERNEL=="mmcblk1*", ENV{UDEV_DISABLE_PERSISTENT_STORAGE_RULES_FLAG}="1", ENV{UDISKS_IGNORE}="1"' \
+      > /etc/udev/rules.d/59-m7-emmc-ignore.rules \
+ && printf '%s\n' \
+      '# M7 eMMC: undo the watch 60-block.rules sets, or each close rescans.' \
+      'SUBSYSTEM=="block", KERNEL=="mmcblk1*", OPTIONS+="nowatch"' \
+      > /etc/udev/rules.d/61-m7-emmc-nowatch.rules
+
+# HBOOT refuses a kernel command line past 1024 bytes and the base one already
+# measures 1010, so systemd's log routing lives here: after the handover the
+# kernel log is the only channel the pstore keeps.
+RUN mkdir -p /etc/systemd/system.conf.d \
+ && printf '%s\n' '[Manager]' 'LogTarget=kmsg' 'LogLevel=info' \
+      > /etc/systemd/system.conf.d/m7-bringup.conf
+
 # The initramfs configures the USB link by hand; NetworkManager must not take
 # the address away again.
 RUN printf '%s\n' \

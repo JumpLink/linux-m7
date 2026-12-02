@@ -1886,3 +1886,32 @@ with 23, green with 61). Verified on the device with a mini root holding only
 errors `chroot failed: -2`, `exec failed: -2`, usage `-22`. A cold start needs
 a long Power press; a short one does not start the phone. 206 Python tests,
 `sh -n` and `git diff --check` pass.
+
+### 2026-12-02: Probe 144 — systemd runs as PID 1 on the network root
+
+Probe 144 (SHA-256 `4af3cf52…`, chroot helper `1973cef8…`) completed the
+handover: `M7_SWITCH_EXEC`, then `systemd 257.13-1~deb13u1 running in system
+mode` as PID 1 on the NFS root, `multi-user.target` with `serial-getty@ttyGS0`
+(autologin root), `getty@tty1` and `ssh`.
+
+It crashed at 244 s: `INFO: task (udev-worker):368 blocked for more than 123
+seconds` in `mmc_blk_rw_wait`, then `Kernel panic - not syncing: hung_task:
+blocked tasks`. udev's blkid scan read the eMMC (`mmcblk1`, PIO, the 8- and
+4-bit switches fail, an `I/O error ... sector 300991` already at 1.5 s) and one
+read never completed. The slow userspace (199 s to multi-user, NetworkManager
+and networkd killed by timeouts) was the same hang seen from the outside.
+
+The rootfs now sets `UDEV_DISABLE_PERSISTENT_STORAGE_RULES_FLAG` for
+`mmcblk1*` (59) and `nowatch` after `60-block.rules` (61), both in
+`Containerfile.rootfs` and in the volume. The next boot: `Startup finished in
+7.958s (kernel) + 25.812s (userspace) = 33.771s`, `systemctl
+is-system-running` = `running`, no failed units, no blocked tasks after 300 s,
+`/dev/dri/card0` and `renderD128` present, 1.8 GiB of 1.9 GiB free.
+
+That boot was started without a key press: `echo c > /proc/sysrq-trigger` in
+the initramfs shell panics, `panic=5` restarts, and Linux is back on USB 14 s
+later — the first warm reboot path on this phone that does not end in QDL.
+The HBOOT menu "REBOOT" also booted Linux once today; `fastboot continue` is
+refused. The host's ModemManager holds every new `ttyACM*` for ~30 s (`EBUSY`,
+stray `^C` in the shell); a host udev rule with `ID_MM_DEVICE_IGNORE` fixes it.
+208 Python tests pass.

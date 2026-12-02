@@ -9,6 +9,7 @@ BUILD = (ROOT / "tools/m7/build.sh").read_text()
 INIT = (ROOT / "tools/m7/initramfs/init").read_text()
 EXPORT = (ROOT / "tools/m7/netroot/export.sh").read_text()
 ROOTFS_SH = (ROOT / "tools/m7/netroot/rootfs.sh").read_text()
+CONTAINERFILE = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
 
 
 def function(title, end="\n}\n"):
@@ -203,6 +204,24 @@ class NetrootProbeTest(unittest.TestCase):
         load = INIT.index("/bin/m7-modules-load\n")
         switch = INIT.index("/bin/m7-chroot-exec")
         self.assertLess(load, switch)
+
+
+class RootfsImageTest(unittest.TestCase):
+    """What the first systemd boots on the network root depend on."""
+
+    def test_udev_leaves_the_emmc_alone(self):
+        # Probe 144: udev's blkid scan hung on the PIO eMMC and hung_task_panic
+        # reset the phone at 244 s. The flag has to be set before 60-persistent-
+        # storage, the nowatch after 60-block, which turns watching back on.
+        self.assertIn("/etc/udev/rules.d/59-m7-emmc-ignore.rules", CONTAINERFILE)
+        self.assertIn('ENV{UDEV_DISABLE_PERSISTENT_STORAGE_RULES_FLAG}="1"', CONTAINERFILE)
+        self.assertIn("/etc/udev/rules.d/61-m7-emmc-nowatch.rules", CONTAINERFILE)
+        self.assertIn('KERNEL=="mmcblk1*", OPTIONS+="nowatch"', CONTAINERFILE)
+
+    def test_systemd_logs_to_kmsg_from_the_rootfs(self):
+        # The command line has no room for systemd.log_target (probe 141).
+        self.assertIn("/etc/systemd/system.conf.d/m7-bringup.conf", CONTAINERFILE)
+        self.assertIn("'LogTarget=kmsg'", CONTAINERFILE)
 
 
 class SyscallNumberTest(unittest.TestCase):

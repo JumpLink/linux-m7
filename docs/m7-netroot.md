@@ -134,22 +134,53 @@ Debug switches therefore belong in the rootfs. The systemd log routing for the
 first handover boots lives in `/etc/systemd/system.conf.d/m7-bringup.conf`
 (`LogTarget=kmsg`), not on the kernel command line.
 
-## Rebooting the phone needs a power cycle
+## Rebooting the phone: crash it on purpose
 
-A warm reset from the initramfs does not boot Linux again. `reboot` without
-`-f` only signals PID 1 and does nothing when PID 1 is the init script;
-`reboot -f` and `reboot-bootloader` both land the phone in the Qualcomm QDL
-loader (`05c6:9008`) instead of HBOOT or Linux. Only a power cycle — hold Power
-~15 s until the phone is off, then hold Power again for a few seconds; a short
-press does not start it — produces a normal boot, and `fastboot reboot` is just
-as unreliable on this bootloader. Every probe therefore ends with a hand power
-cycle, and the shell never reboots the phone by itself.
+A clean warm reset from Linux does not boot Linux again. `reboot` without `-f`
+only signals PID 1 and does nothing when PID 1 is the init script; `reboot -f`
+and `reboot-bootloader` both land the phone in the Qualcomm QDL loader
+(`05c6:9008`) instead of HBOOT or Linux.
 
-The one exception is the kernel's own restart after a panic (`panic=5`) and the
-watchdog reset: both boot Linux again. Probe 143 rebooted every ~20 s that way
-until the host stopped the NFS export, which turns the handover off because the
-probe's mount fails and the gate keeps the initramfs shell. That is the way out
-of a handover loop without a flash; the pstore then holds the crashed boot.
+The kernel's own restart after a panic does boot Linux, every time so far
+(probes 143 and 144, the hung-task panic, the watchdog). So the reliable warm
+reboot is a deliberate crash, which also leaves the boot in the pstore:
+
+```sh
+sync; echo c > /proc/sysrq-trigger    # panic=5: Linux is back on USB in ~14 s
+```
+
+Measured on probe 144 from the initramfs shell: gadget gone at +0 s, back at
++14 s, handover and `systemctl is-system-running` = `running` after that. It
+only works while Linux runs; in HBOOT the paths are:
+
+- `fastboot continue` — refused (`FAILED (remote: 'not allowed')`).
+- HBOOT menu "REBOOT" — booted Linux on 2026-12-02 after the probe 144 flash,
+  where earlier attempts had ended in QDL or HBOOT. Not yet reproducible enough
+  to rely on; `fastboot reboot` is the remote equivalent and still untested
+  after a fresh flash.
+- Cold start — hold Power ~15 s until the phone is off, then hold Power again
+  for a few seconds; a short press does not start it.
+
+A handover that crashes loops by itself, because each panic boots Linux again.
+Stopping the NFS export on the host breaks the loop: the probe's mount fails,
+the gate keeps the initramfs shell, and the pstore holds the crashed boot.
+Start the export again afterwards to let the next crash run the handover.
+
+## The host's ModemManager probes the console for ~30 s
+
+Every time the gadget enumerates, ModemManager opens `ttyACM*` exclusively and
+sends AT commands into the shell for about 30 s (`probe step: done`, then
+`Failed to find primary AT port`). Until it gives up, opening the tty fails with
+`EBUSY`, and its keystrokes show up as `^C` and stray lines in the console. The
+cure is a host udev rule, which needs root once:
+
+```
+# /etc/udev/rules.d/70-m7-gadget-no-modemmanager.rules
+ATTRS{idVendor}=="0525", ATTRS{idProduct}=="a4a7", ENV{ID_MM_DEVICE_IGNORE}="1"
+```
+
+Until it is installed, wait ~30 s after each enumeration before opening the
+console.
 
 ## Why the handover uses chroot and not switch_root
 

@@ -1812,8 +1812,9 @@ still carried the 50-byte shell stub of the withdrawn probe 137,
 exec /lib/systemd/systemd --system "$@"
 ```
 
-which execs itself forever. PID 1 spun in an exec loop until the watchdog reset
-the phone. The chroot smoke test had shown it two probes earlier —
+which execs itself forever. The handover ran it as a child of PID 1, that child
+spun in an exec loop, and on a single CPU the watchdog pet loop stopped being
+scheduled, so the watchdog reset the phone after ~100 s. The chroot smoke test had shown it two probes earlier —
 `M7_NETROOT_CHROOT=143`, `systemd --version` killed by `timeout` — and that was
 misread as "systemd cannot run in a chroot". The stub is restored from
 `localhost/m7-rootfs:probe132` (132,832 bytes, SHA-256
@@ -1828,3 +1829,34 @@ The probe now asks the init binary and refuses the handover unless it answers
 like systemd (`M7_NETROOT_SYSTEMD`, `M7_NETROOT_INIT_OK`), so a broken
 `/sbin/init` costs a shell prompt instead of a reboot loop. 203 Python tests,
 `sh -n` and `git diff --check` pass.
+
+### 2026-12-02: Probe 142 — only exec reaches PID 1
+
+Probe 142 (SHA-256 `293a8d92…`) booted and measured the handover precisely:
+`M7_NETROOT_INIT_OK=yes`, three bind mounts at 0, then `M7_SWITCH_FAILED=1`
+after 0.2 s. Two measurements on that boot explain it:
+
+```
+SHELL_PID=241    CHILD_PID=537     a shell runs chroot as a child
+BUSYBOX_PID=1028 FORKED_PID=1028   chroot itself does not fork
+chroot /newroot /sbin/init → init: required argument missing.  rc=1
+```
+
+The message is `src/systemctl/systemctl-compat-telinit.c`: systemd runs in
+telinit compatibility mode when it is called as `init` but is not PID 1, and
+telinit wants a runlevel argument. The binary was fine, the chroot was fine —
+the new init simply never became PID 1, because ash forks for every external
+command inside a script.
+
+The handover now ends with `exec /bin/m7-chroot-exec /newroot /sbin/init`
+(`tools/m7/chroot_exec.c`, freestanding like `m7-rootmount`: chroot(2),
+chdir("/"), execve(2), raw errno on stderr and on the kmsg fd). Measured on
+the device through the whole chain: `before=1124 after=1124`. After the exec
+there is no shell to fall back to, so the probe's `M7_NETROOT_INIT_OK` gate
+carries the checks that must happen first.
+
+Same probe: HBOOT refused probe 141 with `Active cmdline overflow! (1079
+Bytes)` — the base cmdline already measures 1010 of its 1024 bytes, so the
+three `systemd.*` arguments went into the rootfs
+(`/etc/systemd/system.conf.d/m7-bringup.conf`, `LogTarget=kmsg`) instead.
+205 Python tests, `sh -n` and `git diff --check` pass.

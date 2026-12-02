@@ -97,6 +97,9 @@ if [ "${SKIP_READER_BUILD:-0}" != 1 ]; then
 	"$cross"gcc -marm -nostdlib -static -O2 -Wall -Wextra \
 		-fno-builtin -fno-stack-protector -Wl,-e,_start \
 		-o "$build/m7-rootmount" "$root/tools/m7/rootmount.c"
+	"$cross"gcc -marm -nostdlib -static -O2 -Wall -Wextra \
+		-fno-builtin -fno-stack-protector -Wl,-e,_start \
+		-o "$build/m7-chroot-exec" "$root/tools/m7/chroot_exec.c"
 else
 	[ -x "$build/readmem" ] || {
 		echo "missing prebuilt ARM reader: $build/readmem" >&2
@@ -112,6 +115,10 @@ else
 	}
 	[ -x "$build/m7-rootmount" ] || {
 		echo "missing prebuilt ARM root mount helper: $build/m7-rootmount" >&2
+		exit 1
+	}
+	[ -x "$build/m7-chroot-exec" ] || {
+		echo "missing prebuilt ARM chroot exec helper: $build/m7-chroot-exec" >&2
 		exit 1
 	}
 fi
@@ -194,6 +201,7 @@ install -m 0755 "$root/tools/m7/initramfs/init" "$initramfs/init"
 install -m 0755 "$build/reboot-bootloader" "$initramfs/bin/reboot-bootloader"
 install -m 0755 "$build/m7-kexec" "$initramfs/bin/m7-kexec"
 install -m 0755 "$build/m7-rootmount" "$initramfs/bin/m7-rootmount"
+install -m 0755 "$build/m7-chroot-exec" "$initramfs/bin/m7-chroot-exec"
 if [ "${M7_DIAGNOSTIC_REBOOT:-0}" = 1 ]; then
 	: > "$initramfs/m7-diag-reboot"
 fi
@@ -288,7 +296,7 @@ mkbootimg \
 	--cmdline "$cmdline" \
 	--output "$build/boot.img"
 
-sha256sum "$build/boot.img" "$build/zImage-dtb" "$dtb" "$build/initramfs.cpio.gz" "$build/readmem" "$build/reboot-bootloader" "$build/m7-kexec" "$build/m7-rootmount" "$build/.config" > "$build/SHA256SUMS"
+sha256sum "$build/boot.img" "$build/zImage-dtb" "$dtb" "$build/initramfs.cpio.gz" "$build/readmem" "$build/reboot-bootloader" "$build/m7-kexec" "$build/m7-rootmount" "$build/m7-chroot-exec" "$build/.config" > "$build/SHA256SUMS"
 if [ -f "$build/wifi-tools.json" ]; then
 	sha256sum "$build/wifi-tools.json" >> "$build/SHA256SUMS"
 fi
@@ -360,6 +368,7 @@ manifest = {
         "initramfs_sha256": digest(build / "initramfs.cpio.gz"),
         "readmem_sha256": digest(build / "readmem"),
         "rootmount_sha256": digest(build / "m7-rootmount"),
+        "chroot_exec_sha256": digest(build / "m7-chroot-exec"),
         "reboot_bootloader_sha256": digest(build / "reboot-bootloader"),
         "base": "0x80600000",
         "kernel_offset": "0x00008000",

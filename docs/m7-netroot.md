@@ -182,11 +182,45 @@ for dir in proc sys dev; do
 	mkdir -p "/newroot/$dir"
 	mount --bind "/$dir" "/newroot/$dir"
 done
-/bin/busybox chroot /newroot /sbin/init
+exec /bin/m7-chroot-exec /newroot /sbin/init
 ```
 
 Bind, do not move: the initramfs keeps its `/dev`, so a failed handover still
-logs and still has a console. `chroot` keeps PID 1 as PID 1.
+logs and still has a console. `exec` is not decoration — see the next section.
+
+## Probe 142: the new init has to be PID 1, and only exec gets it there
+
+Probe 142 mounted the export, proved the tree and printed
+`M7_NETROOT_INIT_OK=yes`, then failed the handover in 0.2 s with
+`M7_SWITCH_FAILED=1`. Two measurements on that boot explain it.
+
+```
+SHELL_PID=241   CHILD_PID=537     # a shell runs chroot as a child
+BUSYBOX_PID=1028 FORKED_PID=1028  # chroot itself does not fork
+chroot /newroot /sbin/init → init: required argument missing.  rc=1
+```
+
+The string comes from `src/systemctl/systemctl-compat-telinit.c`: systemd
+looks at `argv[0]` and, when it is called as `init` but is **not** PID 1, runs
+in telinit compatibility mode — which wants a runlevel argument. So it was not
+a broken binary and not a chroot problem: the new init simply never became
+PID 1, because a shell forks for every external command inside a script.
+
+`exec` is the only way out, and it has to come last, after mounts and checks:
+
+```sh
+exec /bin/m7-chroot-exec /newroot /sbin/init
+```
+
+`m7-chroot-exec` is a freestanding helper (like `m7-rootmount`): `chroot(2)`,
+`chdir("/")`, `execve(2)` in the same process, failure reported as a raw errno
+on stderr and on the `kmsg` fd. Measured on the device through the whole chain:
+`before=1124 after=1124`.
+
+The price: after `exec` there is no shell to return to, so a failing helper
+takes PID 1 down with it and `panic=5` reboots. Everything that can be checked
+beforehand — export mounted, `/sbin/init` present, `systemd --version` answers
+— therefore happens in the probe, and `M7_NETROOT_INIT_OK` is the gate.
 
 ## Probe 139/140: the reset loop was a stub in the volume
 
@@ -201,10 +235,11 @@ in the volume was still the 50-byte shell stub of probe 137,
 exec /lib/systemd/systemd --system "$@"
 ```
 
-which execs itself. PID 1 spun in an exec loop until the watchdog reset the
-phone. (The `M7_SWITCH_FAILED=126` at the end of that log is the same stub
-failing to exec once the export was stopped under it, which is what brought the
-initramfs back.)
+which execs itself. The handover ran it as a child of PID 1, that child spun in
+an exec loop, and on a single CPU (`nr_cpus=1`) the watchdog pet loop stopped
+getting scheduled — the watchdog reset the phone after ~100 s. (The
+`M7_SWITCH_FAILED=126` at the end of that log is the same stub failing to exec
+once the export was stopped under it, which is what brought the initramfs back.)
 
 The chroot smoke test had been pointing at it for two probes: `systemd
 --version` hung for the full `timeout 20` and was killed with 143. That was

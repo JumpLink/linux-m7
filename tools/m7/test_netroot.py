@@ -135,7 +135,7 @@ class NetrootProbeTest(unittest.TestCase):
     def test_switch_root_needs_its_own_opt_in(self):
         # The handover is the only path that leaves the initramfs for the rootfs.
         opt_in = INIT.index("[ ! -e /m7-netroot-switch ]")
-        switch = INIT.index("/bin/busybox chroot /newroot /sbin/init")
+        switch = INIT.index("exec /bin/m7-chroot-exec /newroot /sbin/init")
         self.assertLess(opt_in, switch)
 
     def test_the_handover_is_a_second_independent_opt_in(self):
@@ -149,12 +149,16 @@ class NetrootProbeTest(unittest.TestCase):
         opt_in = INIT.index("[ ! -e /m7-netroot-switch ]")
         self.assertLess(mount, opt_in)
 
-    def test_handover_calls_the_applet_by_path(self):
-        # 132/133 died with exit 127: /bin has no switch_root link, so ash
-        # resolves the applet through /proc/self/exe, and the handover moved
-        # /proc into the new root first. The binary is named directly.
-        self.assertIn("/bin/busybox chroot /newroot /sbin/init", INIT)
-        self.assertNotRegex(INIT, r"\bexec (switch_root|chroot)")
+    def test_handover_replaces_pid_1_with_exec(self):
+        # Probe 142 proved the failure: ash forks for every external command, so
+        # the chroot ran as a child of PID 1, and systemd — invoked as "init"
+        # while not PID 1 — switched to telinit compatibility, printed
+        # "required argument missing" and exited 1. Only exec gets a new image
+        # into PID 1. Measured on the device: before=1124 after=1124 through
+        # exec plus the helper, so the PID never changes.
+        self.assertIn("exec /bin/m7-chroot-exec /newroot /sbin/init", INIT)
+        self.assertNotIn("busybox chroot /newroot", INIT)
+        self.assertNotIn("switch_root /newroot", INIT)
         # No wrapper script and no writes into the shared export.
         self.assertNotIn("init.real", INIT)
         self.assertNotIn("> /newroot/sbin/init", INIT)
@@ -165,7 +169,7 @@ class NetrootProbeTest(unittest.TestCase):
         # not to use it from an initrd. chroot keeps PID 1 and needs no such
         # assumption.
         self.assertNotIn("switch_root /newroot", INIT)
-        self.assertIn("/bin/busybox chroot /newroot /sbin/init", INIT)
+        self.assertIn("exec /bin/m7-chroot-exec /newroot /sbin/init", INIT)
 
     def test_pseudo_filesystems_are_bound_not_moved(self):
         # A moved /dev leaves the initramfs without a console, so a failed
@@ -181,13 +185,13 @@ class NetrootProbeTest(unittest.TestCase):
         self.assertIn("exec 8>/dev/kmsg 9>/dev/ttyGS0", INIT)
         self.assertIn('echo "$*" >&9', INIT)
         self.assertIn('echo "$*" >&8', INIT)
-        self.assertLess(INIT.index("exec 8>/dev/kmsg"), INIT.index("/bin/busybox chroot"))
+        self.assertLess(INIT.index("exec 8>/dev/kmsg"), INIT.index("/bin/m7-chroot-exec"))
 
     def test_handover_waits_for_the_complete_banner(self):
         # A switch before M7_READY_END would leave the host without evidence
         # of what the probe mounted.
         end = INIT.index('echo "M7_READY_END"')
-        switch = INIT.index("/bin/busybox chroot /newroot /sbin/init")
+        switch = INIT.index("exec /bin/m7-chroot-exec /newroot /sbin/init")
         self.assertLess(end, switch)
         self.assertIn('if [ "${netroot_switch:-0}" = 1 ]; then', INIT)
         self.assertIn("\t\tnetroot_switch=1\n", INIT)
@@ -196,8 +200,25 @@ class NetrootProbeTest(unittest.TestCase):
         # The panel driver only exists in the initramfs, so it has to be
         # loaded while PID 1 still runs from there.
         load = INIT.index("/bin/m7-modules-load\n")
-        switch = INIT.index("/bin/busybox chroot")
+        switch = INIT.index("/bin/m7-chroot-exec")
         self.assertLess(load, switch)
+
+
+class ChrootExecTest(unittest.TestCase):
+    """The helper has to replace the process, not start a child."""
+
+    def test_helper_is_freestanding_and_execs_in_place(self):
+        source = (ROOT / "tools/m7/chroot_exec.c").read_text()
+        self.assertIn("NR_CHROOT", source)
+        self.assertIn("NR_EXECVE", source)
+        # A fork would leave PID 1 in the initramfs, which is the whole bug.
+        self.assertNotIn("NR_CLONE", source)
+        self.assertNotIn("NR_FORK", source)
+
+    def test_build_packages_the_helper(self):
+        self.assertIn('"$build/m7-chroot-exec" "$root/tools/m7/chroot_exec.c"', BUILD)
+        self.assertIn('install -m 0755 "$build/m7-chroot-exec" "$initramfs/bin/m7-chroot-exec"', BUILD)
+        self.assertIn('"chroot_exec_sha256": digest(build / "m7-chroot-exec")', BUILD)
 
 
 class NetrootBuildTest(unittest.TestCase):

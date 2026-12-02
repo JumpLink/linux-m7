@@ -307,23 +307,26 @@ if [ "${netroot_switch:-0}" = 1 ]; then
 	switch_report "M7_SWITCH_FSTYPE=$(head -n 1 /proc/mounts 2>/dev/null)"
 	switch_report "M7_SWITCH_INIT=$(ls -l /newroot/sbin/init 2>&1 | tr '\n' ' ')"
 	switch_report "M7_SWITCH_ROOT=$(ls /newroot 2>&1 | tr '\n' ' ')"
-	# switch_root is the wrong tool here and always says so: this root is
-	# /dev/ram0, an initrd ramdisk, and the applet refuses anything that is not
-	# ramfs or tmpfs ("root filesystem is not ramfs/tmpfs"). That is the whole
-	# 132/133 panic (exit 127 was the missing /bin link on top). Bind the three
-	# pseudo filesystems into the new root instead of moving them, so the
-	# initramfs keeps its /dev and can still log if the handover fails, then
-	# chroot and exec /sbin/init with PID 1 unchanged.
+	# switch_root is the wrong tool here: this root is /dev/ram0, an initrd
+	# ramdisk, and the applet refuses anything that is not ramfs or tmpfs. Bind
+	# the three pseudo filesystems into the new root instead of moving them, so
+	# the initramfs keeps its /dev and can still log when the handover fails.
 	for dir in proc sys dev; do
 		mkdir -p "/newroot/$dir"
 		switch_report "M7_SWITCH_BIND_$dir=$(mount --bind "/$dir" "/newroot/$dir" 2>&1; echo $?)"
 	done
 	switch_report "M7_SWITCH_END"
-	# Named by path: applet lookup goes through /proc/self/exe, and naming the
-	# binary keeps the handover independent of that. No exec: chroot replaces
-	# its own image on success, and a failure stays here as a log line.
-	/bin/busybox chroot /newroot /sbin/init
-	switch_report "M7_SWITCH_FAILED=$?"
+	# The new init has to be PID 1, and a shell only gets there with exec: ash
+	# forks for every external command inside a script, so the chroot (however
+	# it is implemented) used to run as a child of PID 1. systemd sees that —
+	# invoked as "init" while not PID 1 it switches to telinit compatibility,
+	# prints "required argument missing" and exits 1 (probe 142). exec replaces
+	# this script with the helper before the helper replaces itself with
+	# /sbin/init, so the PID never changes; the helper reports a failure as a
+	# raw errno on stderr and on the kmsg fd. Everything before this point has
+	# already been proven by the probe, which is what keeps the fallback cheap.
+	switch_report "M7_SWITCH_EXEC=/bin/m7-chroot-exec /newroot /sbin/init"
+	exec /bin/m7-chroot-exec /newroot /sbin/init
 fi
 
 # Only an explicitly requested autoload reaches this point. Keep it in the

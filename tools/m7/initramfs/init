@@ -160,18 +160,26 @@ netroot_probe() {
 	timeout 20 dd if=/newroot/usr/lib/arm-linux-gnueabihf/libc.so.6 of=/dev/null \
 		bs=65536 2>/dev/null
 	echo "M7_NETROOT_READ=$?"
-	# 132/133 rebooted in a loop before printing one M7_SWITCH_* line. The
-	# pstore showed PID 1 dying with exit 127 while /bin has no switch_root
-	# link: ash resolves such an applet through /proc/self/exe, and the
-	# handover moves /proc into the new root first. That happens later, after
-	# the banner; here the chroot only proves the tree and the loader. Run the
-	# real binary by its own path, write nothing into the export, and keep the
-	# result in the initramfs.
+	# The tree, the loader and libc are one question; the init binary is
+	# another, and the handover answers it by turning /sbin/init into PID 1,
+	# which costs the console when the answer is wrong. Probes 139/140 did
+	# exactly that: the volume still carried the 50-byte /sbin/init stub of an
+	# abandoned experiment, it exec'd itself in a loop, and the watchdog reset
+	# the phone after ~100 s. So ask systemd for its version here, and refuse
+	# the handover unless it answers like systemd. Nothing is written into the
+	# export; the answer stays in the initramfs.
 	timeout 20 chroot /newroot /lib/systemd/systemd --version \
 		> /tmp/m7-init-version.txt 2>&1
 	chroot_rc=$?
 	echo "M7_NETROOT_CHROOT=$chroot_rc"
 	echo "M7_NETROOT_SYSTEMD=$(head -n 1 /tmp/m7-init-version.txt 2>/dev/null)"
+	if [ "$chroot_rc" != 0 ] ||
+		! head -n 1 /tmp/m7-init-version.txt 2>/dev/null | grep -q '^systemd '; then
+		echo "M7_NETROOT_INIT_OK=no"
+		echo "M7_NETROOT_END"
+		return 1
+	fi
+	echo "M7_NETROOT_INIT_OK=yes"
 	if [ ! -e /m7-netroot-switch ]; then
 		echo "M7_NETROOT_SWITCH=no"
 		echo "M7_NETROOT_END"

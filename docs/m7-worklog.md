@@ -1791,3 +1791,40 @@ carries `M7_NETROOT=1 M7_NETROOT_SWITCH=1` and SHA-256
 
 All 200 Python tests, `sh -n`/`bash -n` and `git diff --check` pass; the signed
 commit is pushed to `origin/m7`.
+
+### 2026-12-02: Probes 139/140 — the reset loop was my own stub
+
+Probe 139 called `/bin/busybox switch_root` by path. The applet still refused:
+this root is `/dev/ram0`, an initrd ramdisk, and BusyBox's `switch_root` dies on
+anything that is not ramfs or tmpfs (`root filesystem is not ramfs/tmpfs`);
+its own notes say not to use it from an initrd. Commit `b00ddae2e` replaced it
+with `mount --bind` for `proc`, `sys` and `dev` plus
+`chroot /newroot /sbin/init` — bind, not move, so a failed handover keeps the
+initramfs console.
+
+Probe 140 (SHA-256 `12bb9d29…`) proved the mechanics in pstore:
+`M7_SWITCH_BIND_proc=0`, `_sys=0`, `_dev=0`, then silence and a reset every
+~100 s. The cause was in the volume, not in the code: `/lib/systemd/systemd`
+still carried the 50-byte shell stub of the withdrawn probe 137,
+
+```
+#!/bin/sh
+exec /lib/systemd/systemd --system "$@"
+```
+
+which execs itself forever. PID 1 spun in an exec loop until the watchdog reset
+the phone. The chroot smoke test had shown it two probes earlier —
+`M7_NETROOT_CHROOT=143`, `systemd --version` killed by `timeout` — and that was
+misread as "systemd cannot run in a chroot". The stub is restored from
+`localhost/m7-rootfs:probe132` (132,832 bytes, SHA-256
+`223f59eb789ffca35fb9a4ef6244e4d5a28652bd5d97a216f0f763b2b60b7b59`), the 137
+leftovers in `var/log` and `/console.log` are removed, and
+`m7-kms-selftest.service` is unlinked for the next boot so a DRM oops cannot be
+confused with a handover failure. Verified by hand on the running probe 140
+shell: `chroot /newroot /lib/systemd/systemd --version` prints
+`systemd 257 (257.13-1~deb13u1)` and `chroot /newroot /bin/sh` prints `13.8`.
+
+The probe now asks the init binary and refuses the handover unless it answers
+like systemd (`M7_NETROOT_SYSTEMD`, `M7_NETROOT_INIT_OK`), so a broken
+`/sbin/init` costs a shell prompt instead of a reboot loop. 203 Python tests,
+`sh -n` and `git diff --check` pass.

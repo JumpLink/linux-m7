@@ -81,7 +81,21 @@ class NetrootProbeTest(unittest.TestCase):
         probe = function("netroot_probe() {")
         self.assertIn('timeout 15 /bin/m7-rootmount "$M7_NFSROOT" /newroot', probe)
         self.assertIn("timeout 20 dd if=/newroot", probe)
-        self.assertIn("timeout 20 chroot /newroot", probe)
+        self.assertIn("timeout 20 chroot /newroot /lib/systemd/systemd --version", probe)
+
+    def test_a_broken_init_binary_blocks_the_handover(self):
+        # Probes 139/140 ran a 50-byte /sbin/init stub of an abandoned
+        # experiment as PID 1: it exec'd itself in a loop and the watchdog
+        # reset the phone. The probe has to see a real systemd answer first,
+        # and it has to refuse the handover, not merely report the answer.
+        probe = function("netroot_probe() {")
+        self.assertIn('grep -q \'^systemd \'', probe)
+        self.assertIn('echo "M7_NETROOT_INIT_OK=no"', probe)
+        okay = INIT.index('echo "M7_NETROOT_INIT_OK=no"')
+        guard = INIT.index("if [ \"$chroot_rc\" != 0 ] ||")
+        switch = INIT.index('echo "M7_NETROOT_SWITCH=yes"')
+        self.assertLess(guard, okay)
+        self.assertLess(okay, switch)
 
     def test_probe_is_inert_without_the_marker(self):
         self.assertIn("[ -e /m7-netroot ] || return 0", INIT)

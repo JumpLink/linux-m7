@@ -95,17 +95,18 @@ M7_NETROOT_INIT=yes
 M7_NETROOT_READ=0
 M7_NETROOT_CHROOT=0
 M7_NETROOT_SYSTEMD=systemd 257 (257.13-1~deb13u1)
+M7_NETROOT_INIT_OK=yes
 M7_NETROOT_SWITCH=no
 M7_NETROOT_END
 M7_NETROOT_TIMEOUT=no
 M7_NETROOT_RC=2
 ```
 
-`READ` and `CHROOT` are exit statuses, not text: the chroot's stdout goes to
-whatever console the panel shell opens, and a write to `/dev/fb0` would be
-visible on the panel. The KMS smoke test owns the display, so the probe only
-tests for the node. `RC` is 0 for "handover requested", 2 for "mounted, no
-handover", 1 for "failed", 124 for "still busy after the bound".
+`READ` and `CHROOT` are exit statuses; the chroot's own output stays in
+`/tmp` inside the initramfs, and only its first line is echoed. Nothing the
+probe does reaches the panel: a write to `/dev/fb0` would be visible there, and
+the KMS smoke test owns the display. `RC` is 0 for "handover requested", 2 for
+"mounted, no handover", 1 for "failed", 124 for "still busy after the bound".
 
 The probe writes nothing into the export. It is shared state that every boot and
 every test image sees, so a probe that edits it turns one boot's experiment into
@@ -120,7 +121,7 @@ that echoed keystrokes but executed nothing — the line discipline echoes wheth
 or not anyone reads. Nothing was recoverable over USB, and the boot had to be
 power-cycled into HBOOT.
 
-## The 132/133 reboot loop, and why switch_root is the wrong tool
+## Why the handover uses chroot and not switch_root
 
 Probes 132 and 133 mounted the export, reached `SWITCH=yes`, and then rebooted
 ~17 times in 300 s without printing a single `M7_SWITCH_*` line. The pstore of
@@ -149,9 +150,7 @@ if (stfs.f_type != RAMFS_MAGIC && stfs.f_type != TMPFS_MAGIC)
 
 and its notes add: "If you're *not* running out of init_ramfs (if for example
 you're using initrd instead), you probably shouldn't use switch_root because
-it's the wrong tool." Its failure leaves the fallback shell without `/dev`
-(moved away), so the shell loop could not even open `/dev/ttyGS0`, and the
-HBOOT watchdog reset the phone a few seconds later — a reset loop, not a panic.
+it's the wrong tool."
 
 The handover therefore does what `switch_root` does, minus the assumptions:
 
@@ -164,28 +163,51 @@ done
 ```
 
 Bind, do not move: the initramfs keeps its `/dev`, so a failed handover still
-logs and still has a console. `chroot` keeps PID 1 as PID 1, and systemd's
-re-exec of `/proc/self/exe` lands on the new root's `/proc` — the real
-`/lib/systemd/systemd` this time. Verified by hand on probe 139: with the export
-mounted and the three binds in place, `chroot /newroot /sbin/init` ran and
-stayed alive until `timeout` killed it at 10 s.
+logs and still has a console. `chroot` keeps PID 1 as PID 1.
 
-Two earlier explanations are withdrawn:
+## Probe 139/140: the reset loop was a stub in the volume
 
-- "systemd 257's `getopt()` skips `argv[0]`": `getopt()` never looks at
-  `argv[0]`, every Debian boots through the `/sbin/init` symlink, and the string
-  `required argument missing` exists in no binary of this rootfs.
-- Probe 137's `/sbin/init` wrapper: it wrote into the shared export, was not
-  idempotent, and was aimed at the wrong layer.
+Probes 139 and 140 handed over and the phone reset every ~100 s. The pstore of
+140 shows the handover itself working — `M7_SWITCH_BIND_proc=0`,
+`M7_SWITCH_BIND_sys=0`, `M7_SWITCH_BIND_dev=0` — and then nothing, because the
+process the handover made PID 1 never printed anything: `/lib/systemd/systemd`
+in the volume was still the 50-byte shell stub of probe 137,
+
+```sh
+#!/bin/sh
+exec /lib/systemd/systemd --system "$@"
+```
+
+which execs itself. PID 1 spun in an exec loop until the watchdog reset the
+phone. (The `M7_SWITCH_FAILED=126` at the end of that log is the same stub
+failing to exec once the export was stopped under it, which is what brought the
+initramfs back.)
+
+The chroot smoke test had been pointing at it for two probes: `systemd
+--version` hung for the full `timeout 20` and was killed with 143. That was
+read as "systemd cannot run in a chroot" and papered over with a `/bin/sh`
+exec. It was the stub all along.
+
+So the probe now asks the init binary itself and refuses the handover unless
+the answer looks right:
+
+```
+M7_NETROOT_CHROOT=0
+M7_NETROOT_SYSTEMD=systemd 257 (257.13-1~deb13u1)
+M7_NETROOT_INIT_OK=yes
+```
+
+A tree with a broken `/sbin/init` now costs a shell prompt, not a reboot loop.
 
 ## What the chroot test can and cannot show
 
-With PID 1 alive, `chroot /newroot /lib/systemd/systemd --version` prints
-`systemd 257 (257.13-1~deb13u1)` and exits 0, while `--system` exits 1 without a
-byte on the console: systemd re-executes `/proc/self/exe` when it becomes PID 1,
-and in a chroot that path is still the initramfs BusyBox. The chroot therefore
-proves the tree and the loader, never the init. It is a smoke test, not a
-prediction of the handover.
+`--version` proves the tree, the loader, libc and the init binary itself. It
+does not prove that systemd can act as PID 1: `--system` refuses to start as a
+child of the initramfs, so that last step still belongs to the handover. The
+smoke test is a gate on the binary, not a prediction of the boot.
+
+The mount is no proof either: mounting is the cheap half, and a mounted export
+that systemd cannot use looks exactly like a working one.
 
 ## Addresses and limits
 

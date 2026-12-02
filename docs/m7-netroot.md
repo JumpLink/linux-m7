@@ -121,6 +121,19 @@ that echoed keystrokes but executed nothing — the line discipline echoes wheth
 or not anyone reads. Nothing was recoverable over USB, and the boot had to be
 power-cycled into HBOOT.
 
+## The command line has ~14 bytes of headroom left
+
+HBOOT keeps an "active cmdline" and refuses to boot when it passes 1024 bytes.
+Probe 141 added three `systemd.*` arguments (69 bytes) and the bootloader
+answered `Active cmdline overflow! (1079 Bytes)` instead of starting the kernel.
+The unchanged image measures 1010 by that count — the 149-byte `cmdline` from
+the boot image plus ~861 bytes HBOOT adds itself. So the boot image's command
+line is effectively full.
+
+Debug switches therefore belong in the rootfs. The systemd log routing for the
+first handover boots lives in `/etc/systemd/system.conf.d/m7-bringup.conf`
+(`LogTarget=kmsg`), not on the kernel command line.
+
 ## Rebooting the phone needs a power cycle
 
 A warm reset from the initramfs does not boot Linux again. `reboot` without

@@ -121,6 +121,16 @@ that echoed keystrokes but executed nothing — the line discipline echoes wheth
 or not anyone reads. Nothing was recoverable over USB, and the boot had to be
 power-cycled into HBOOT.
 
+## Rebooting the phone needs a power cycle
+
+A warm reset from the initramfs does not boot Linux again. `reboot` without
+`-f` only signals PID 1 and does nothing when PID 1 is the init script;
+`reboot -f` and `reboot-bootloader` both land the phone in the Qualcomm QDL
+loader (`05c6:9008`) instead of HBOOT or Linux. Only a power cycle — hold Power
+~10 s, then Power — produces a normal boot, and `fastboot reboot` is just as
+unreliable on this bootloader. Every probe therefore ends with a hand power
+cycle, and the shell never reboots the phone by itself.
+
 ## Why the handover uses chroot and not switch_root
 
 Probes 132 and 133 mounted the export, reached `SWITCH=yes`, and then rebooted

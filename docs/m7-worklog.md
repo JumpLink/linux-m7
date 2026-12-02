@@ -1915,3 +1915,23 @@ The HBOOT menu "REBOOT" also booted Linux once today; `fastboot continue` is
 refused. The host's ModemManager holds every new `ttyACM*` for ~30 s (`EBUSY`,
 stray `^C` in the shell); a host udev rule with `ID_MM_DEVICE_IGNORE` fixes it.
 208 Python tests pass.
+
+### 2026-12-02: The bench runs over MCP, and a second eMMC crash
+
+werkstatt's phone-bench MCP server now drives the M7 (`m7_status`,
+`m7_console`, `m7_restart`, `m7_pstore`, `m7_netroot`, `m7_flash_boot`, all
+under the `m7` lease). The first round trip through it: `m7_restart crash` from
+a `running` systemd at 635 s, Linux back on USB after 12 s, systemd `running`
+again, and `m7_pstore` copied the records hash-checked. After the handover
+they come from `/var/lib/systemd/pstore`: `systemd-pstore.service` moves them
+out of the pstore at boot (Unlink=yes), so `/sys/fs/pstore` is empty there.
+
+That copy held an older record besides the SysRq crash: `Unable to handle
+kernel paging request at virtual address 00001000 when execute`, `PC is at
+0x1000`, `LR is at mmci_dmae_start+0x28/0x64`, Comm `(udev-worker)` at 25 s,
+right after `mmci-pl18x 12400000.mmc: error during DMA transfer!` and `I/O
+error, dev mmcblk1, sector 1`. So the eMMC's DMA path calls a broken pointer,
+besides the PIO reads that hang. It matches the ~40 s crash loop seen before
+the udev rules went in, and has not come back in the two boots since (306 s
+and 635 s). Open: the eMMC host (`12400000.mmc`, ADM DMA) needs its own pass
+before anything on the phone may read the eMMC.

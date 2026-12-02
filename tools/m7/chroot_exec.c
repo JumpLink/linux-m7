@@ -22,7 +22,8 @@
 #define NR_WRITE	4
 #define NR_EXECVE	11
 #define NR_CHDIR	12
-#define NR_CHROOT	23
+/* ARM EABI numbers from arch/arm/tools/syscall.tbl; 23 there is setuid16. */
+#define NR_CHROOT	61
 
 static long syscall1(long number, long a0)
 {
@@ -50,41 +51,31 @@ static long syscall3(long number, long a0, long a1, long a2)
 	return r0;
 }
 
-static unsigned long text_len(const char *text)
-{
-	unsigned long len = 0;
-
-	while (text[len])
-		len++;
-	return len;
-}
-
 /*
- * The handover opens fd 8 to /dev/kmsg before the /dev move, and the kernel
- * log is the only channel the pstore keeps. Write the failure there as well as
- * to stderr, and ignore both errors.
+ * The handover opens fd 8 to /dev/kmsg, and the kernel log is the only channel
+ * the pstore keeps. Each write there is one record and /dev/kmsg rate-limits
+ * user writes: probe 143 lost the errno of a two-part message that way. So
+ * the whole line goes out in one write, to stderr and to fd 8, errors ignored.
  */
-static void report(const char *text, unsigned long len)
-{
-	syscall3(NR_WRITE, 2, (long)text, (long)len);
-	syscall3(NR_WRITE, 8, (long)text, (long)len);
-}
-
 static void fail(const char *what, long ret)
 {
-	char digits[24];
+	char line[128];
+	char digits[12];
 	unsigned long value = 0 - ret;
-	int pos = sizeof(digits) - 1;
+	unsigned long len = 0;
+	int pos = sizeof(digits);
 
-	digits[pos] = '\n';
-	while (pos > 0) {
+	do {
 		digits[--pos] = '0' + value % 10;
 		value /= 10;
-		if (!value)
-			break;
-	}
-	report(what, text_len(what));
-	report(&digits[pos], (unsigned long)(sizeof(digits) - pos));
+	} while (value && pos > 0);
+	while (*what && len < sizeof(line) - sizeof(digits) - 1)
+		line[len++] = *what++;
+	while (pos < (int)sizeof(digits))
+		line[len++] = digits[pos++];
+	line[len++] = '\n';
+	syscall3(NR_WRITE, 2, (long)line, (long)len);
+	syscall3(NR_WRITE, 8, (long)line, (long)len);
 	syscall1(NR_EXIT, 1);
 	__builtin_unreachable();
 }
@@ -109,7 +100,7 @@ void run(unsigned long *stack)
 	long ret;
 
 	if (argc < 3)
-		fail("usage: m7-chroot-exec <newroot> <newinit> [args...]\n", 1);
+		fail("usage: m7-chroot-exec <newroot> <newinit> [args...]: -", -22);
 
 	ret = syscall1(NR_CHROOT, (long)argv[1]);
 	if (ret < 0)

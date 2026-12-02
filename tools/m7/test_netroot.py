@@ -1,4 +1,5 @@
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -202,6 +203,29 @@ class NetrootProbeTest(unittest.TestCase):
         load = INIT.index("/bin/m7-modules-load\n")
         switch = INIT.index("/bin/m7-chroot-exec")
         self.assertLess(load, switch)
+
+
+class SyscallNumberTest(unittest.TestCase):
+    """Freestanding helpers carry their own syscall numbers; check them."""
+
+    def test_named_numbers_match_the_arm_table(self):
+        # Probe 143 panicked with "UID: 36749 PID: 1": chroot_exec.c used 23
+        # for chroot, which on ARM is setuid16, so PID 1 dropped root and never
+        # changed its root. The table in the kernel tree is the only authority.
+        table = {}
+        for line in (ROOT / "arch/arm/tools/syscall.tbl").read_text().splitlines():
+            fields = line.split()
+            if len(fields) >= 3 and fields[0].isdigit():
+                table[fields[2]] = int(fields[0])
+        checked = 0
+        for source in sorted((ROOT / "tools/m7").glob("*.c")):
+            for name, number in re.findall(
+                r"^#define\s+NR_(\w+)\s+(\d+)", source.read_text(), re.M
+            ):
+                with self.subTest(source=source.name, name=name):
+                    self.assertEqual(table.get(name.lower()), int(number))
+                checked += 1
+        self.assertGreaterEqual(checked, 16)
 
 
 class ChrootExecTest(unittest.TestCase):

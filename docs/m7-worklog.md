@@ -1851,7 +1851,8 @@ command inside a script.
 The handover now ends with `exec /bin/m7-chroot-exec /newroot /sbin/init`
 (`tools/m7/chroot_exec.c`, freestanding like `m7-rootmount`: chroot(2),
 chdir("/"), execve(2), raw errno on stderr and on the kmsg fd). Measured on
-the device through the whole chain: `before=1124 after=1124`. After the exec
+the device through the whole chain: `before=1124 after=1124` (the PID only — see
+probe 143 for what that test missed). After the exec
 there is no shell to fall back to, so the probe's `M7_NETROOT_INIT_OK` gate
 carries the checks that must happen first.
 
@@ -1860,3 +1861,28 @@ Bytes)` — the base cmdline already measures 1010 of its 1024 bytes, so the
 three `systemd.*` arguments went into the rootfs
 (`/etc/systemd/system.conf.d/m7-bringup.conf`, `LogTarget=kmsg`) instead.
 205 Python tests, `sh -n` and `git diff --check` pass.
+
+### 2026-12-02: Probe 143 — chroot was syscall 23, which is setuid16
+
+Probe 143 (SHA-256 `7cfe2174…`) reached the exec and panicked 15 ms later:
+`m7-chroot-exec: exec failed: -`, then `Attempted to kill init! exitcode=0x100`
+with `UID: 36749 PID: 1 Comm: m7-chroot-exec`. PID 1 running as UID 36749 gave
+it away: `chroot_exec.c` defined chroot as 23, which on ARM is `setuid16`
+(chroot is 61). The helper set its UID to the low bits of the path pointer,
+kept the initramfs root and could not exec `/sbin/init` there. The child test
+from probe 142 had checked only the PID, so it passed without a chroot.
+
+The panic restart (`panic=5`) booted Linux again every ~20 s — unlike every
+other reset path on this phone. Stopping the NFS export on the host broke the
+loop: the probe's mount failed, the gate kept the initramfs shell, and the
+pstore (`console-ramoops-0`, `dmesg-ramoops-0`, both hash-checked over ACM)
+held the crashed boot. The errno digits were missing there because
+`/dev/kmsg` rate-limits user writes and they came in a second write.
+
+Fixed: chroot is 61, the failure line is one write, and `SyscallNumberTest`
+compares every `NR_*` in `tools/m7/*.c` with `arch/arm/tools/syscall.tbl` (red
+with 23, green with 61). Verified on the device with a mini root holding only
+`bin/busybox`: `IN_UID=0`, `IN_ROOT=bin`, `before=856 after=856 root=bin`,
+errors `chroot failed: -2`, `exec failed: -2`, usage `-22`. A cold start needs
+a long Power press; a short one does not start the phone. 206 Python tests,
+`sh -n` and `git diff --check` pass.

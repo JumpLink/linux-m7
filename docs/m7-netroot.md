@@ -140,9 +140,16 @@ A warm reset from the initramfs does not boot Linux again. `reboot` without
 `-f` only signals PID 1 and does nothing when PID 1 is the init script;
 `reboot -f` and `reboot-bootloader` both land the phone in the Qualcomm QDL
 loader (`05c6:9008`) instead of HBOOT or Linux. Only a power cycle — hold Power
-~10 s, then Power — produces a normal boot, and `fastboot reboot` is just as
-unreliable on this bootloader. Every probe therefore ends with a hand power
+~15 s until the phone is off, then hold Power again for a few seconds; a short
+press does not start it — produces a normal boot, and `fastboot reboot` is just
+as unreliable on this bootloader. Every probe therefore ends with a hand power
 cycle, and the shell never reboots the phone by itself.
+
+The one exception is the kernel's own restart after a panic (`panic=5`) and the
+watchdog reset: both boot Linux again. Probe 143 rebooted every ~20 s that way
+until the host stopped the NFS export, which turns the handover off because the
+probe's mount fails and the gate keeps the initramfs shell. That is the way out
+of a handover loop without a flash; the pstore then holds the crashed boot.
 
 ## Why the handover uses chroot and not switch_root
 
@@ -215,7 +222,16 @@ exec /bin/m7-chroot-exec /newroot /sbin/init
 `m7-chroot-exec` is a freestanding helper (like `m7-rootmount`): `chroot(2)`,
 `chdir("/")`, `execve(2)` in the same process, failure reported as a raw errno
 on stderr and on the `kmsg` fd. Measured on the device through the whole chain:
-`before=1124 after=1124`.
+`before=856 after=856 root=bin` — the PID stays and `/` is the new root.
+
+The first version of the helper (probe 143) used 23 as the chroot number. On
+ARM that is `setuid16`: PID 1 set its UID to the low 16 bits of a pointer
+(`UID: 36749 PID: 1` in the panic), never changed its root, and `execve` of
+`/sbin/init` then failed in the initramfs. A child test had looked fine because
+it only checked the PID. Chroot is 61 (`arch/arm/tools/syscall.tbl`), and
+`SyscallNumberTest` now checks every `NR_*` in `tools/m7/*.c` against that
+table. The failure line also goes out in one write now: `/dev/kmsg`
+rate-limits user writes, and probe 143 lost the errno that came second.
 
 The price: after `exec` there is no shell to return to, so a failing helper
 takes PID 1 down with it and `panic=5` reboots. Everything that can be checked

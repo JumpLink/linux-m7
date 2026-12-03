@@ -186,17 +186,24 @@ netroot_probe() {
 		# 2 means "mounted, but this image did not ask for the handover".
 		return 2
 	fi
-	# The display and panel drivers are modules and only the initramfs carries
-	# them, so they have to be loaded while PID 1 still runs here.
-	if [ -x /bin/m7-modules-load ]; then
-		/bin/m7-modules-load
+	# A root that carries this kernel's modules loads the display through
+	# udev, so a driver fix only needs the module replaced in the volume.
+	# Otherwise only the initramfs has the display and panel drivers, and
+	# they have to be loaded while PID 1 still runs here.
+	if [ -e "/newroot/usr/lib/modules/$(uname -r)/modules.dep" ]; then
+		echo "M7_NETROOT_MODULES=newroot"
+	else
+		echo "M7_NETROOT_MODULES=initramfs"
+		if [ -x /bin/m7-modules-load ]; then
+			/bin/m7-modules-load
+		fi
+		i=0
+		while [ ! -e /dev/fb0 ] && [ "$i" -lt 200 ]; do
+			sleep 0.1
+			i=$((i + 1))
+		done
+		echo "M7_NETROOT_FB0=$([ -e /dev/fb0 ] && echo yes || echo no)"
 	fi
-	i=0
-	while [ ! -e /dev/fb0 ] && [ "$i" -lt 200 ]; do
-		sleep 0.1
-		i=$((i + 1))
-	done
-	echo "M7_NETROOT_FB0=$([ -e /dev/fb0 ] && echo yes || echo no)"
 	echo "M7_NETROOT_SWITCH=yes"
 	echo "M7_NETROOT_END"
 	# 0 means "mounted and asked to hand over". The handover itself happens

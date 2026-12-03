@@ -199,11 +199,23 @@ class NetrootProbeTest(unittest.TestCase):
         self.assertIn("\t\tnetroot_switch=1\n", INIT)
 
     def test_modules_load_before_the_handover(self):
-        # The panel driver only exists in the initramfs, so it has to be
-        # loaded while PID 1 still runs from there.
+        # Without the kernel's modules in the network root the panel driver
+        # only exists in the initramfs, so it has to be loaded while PID 1
+        # still runs from there.
         load = INIT.index("/bin/m7-modules-load\n")
         switch = INIT.index("/bin/m7-chroot-exec")
         self.assertLess(load, switch)
+
+    def test_a_root_with_this_kernels_modules_loads_the_display_itself(self):
+        # A driver fix then needs no flash: replace the module in the volume
+        # and restart. The initramfs copy would win otherwise (probe 146).
+        check = INIT.index('[ -e "/newroot/usr/lib/modules/$(uname -r)/modules.dep" ]')
+        load = INIT.index("/bin/m7-modules-load\n")
+        switch = INIT.index("/bin/m7-chroot-exec")
+        self.assertLess(check, load)
+        self.assertLess(load, switch)
+        self.assertIn("M7_NETROOT_MODULES=newroot", INIT)
+        self.assertIn("M7_NETROOT_MODULES=initramfs", INIT)
 
 
 class RootfsImageTest(unittest.TestCase):

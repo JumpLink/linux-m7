@@ -319,6 +319,13 @@ class RootfsImageTest(unittest.TestCase):
             "'qcom_cpufreq_nvmem' > /etc/modules-load.d/m7-cpufreq.conf", CONTAINERFILE
         )
 
+    def test_adreno_microcode_is_in_the_rootfs(self):
+        # a3xx_gpu loads qcom/a300_pm4.fw and qcom/a300_pfp.fw when msm binds
+        # the GPU after the handover, from the network root.
+        self.assertIn("non-free-firmware", CONTAINERFILE)
+        for name in ("a300_pm4.fw", "a300_pfp.fw"):
+            self.assertIn(f"./usr/lib/firmware/qcom/{name}", CONTAINERFILE)
+
 class SyscallNumberTest(unittest.TestCase):
     """Freestanding helpers carry their own syscall numbers; check them."""
 

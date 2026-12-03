@@ -23,6 +23,17 @@ RUN apt-get update -qq \
       alsa-utils \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 
+# freedreno needs the Adreno 320 microcode. Debian ships it in
+# firmware-qcom-soc (non-free-firmware), together with ~90 MB for other SoCs;
+# take only the two a300 files.
+RUN sed -i 's/^Components: main$/Components: main non-free-firmware/' \
+      /etc/apt/sources.list.d/debian.sources \
+ && apt-get update -qq \
+ && cd /tmp && apt-get download -qq firmware-qcom-soc \
+ && dpkg-deb --fsys-tarfile firmware-qcom-soc_*.deb \
+    | tar -C / -xf - ./usr/lib/firmware/qcom/a300_pm4.fw ./usr/lib/firmware/qcom/a300_pfp.fw \
+ && rm -f /tmp/firmware-qcom-soc_*.deb && rm -rf /var/lib/apt/lists/*
+
 # The rootfs is mounted read-write over NFS, but systemd still wants the
 # usual volatile directories and a machine id.
 RUN rm -f /etc/machine-id /var/lib/dbus/machine-id \

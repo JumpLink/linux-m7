@@ -2076,3 +2076,47 @@ Open points:
 - Above 1458 MHz downstream raises the core voltage further, so those
   steps stay out.
 - Idle states for the SAW (`ARM_QCOM_SPM_CPUIDLE`) are not enabled yet.
+
+### 2026-12-03: The Adreno 320 renders Phosh
+
+Phosh ran on pixman because the GPU node was disabled. Enabling it
+(`769cb3dbe`) took four kernel fixes; each has a source guard in
+`tools/m7/`. The bring-up loaded `msm` by hand from a netroot blacklist, with
+images packaged with `M7_AUTOLOAD_DISPLAY=0`, so a hang cost a crash restart
+instead of a boot loop.
+
+- **Stream IDs** (`58877ae3a`, probe 153): the 64 gfx3d stream IDs overflowed
+  `MAX_NUM_MIDS` on a retried probe and the bind failed with `-19`.
+  `insert_iommu_master` now checks for a duplicate first. The a300 PM4/PFP
+  microcode comes from Debian's `firmware-qcom-soc` (`673ba9fc9`).
+- **CPU0 spun with interrupts off** (`c50e5e045`, probe 154): `modprobe msm`
+  stalled RCU and hung_task panicked 200 s later. kprobes on the map path
+  showed the cause: io-pgtable maps each new table with
+  `dma_map_single(cfg->iommu_dev)`, and msm_iommu passed the first master.
+  The GPU bind allocates a GEM object through MDP4's ARM DMA mapping before
+  `mdp4_kms_init` replaces it, so the table went through
+  `arm_iommu_map_page()` back into `msm_iommu_map()` and spun on `pgtlock`.
+  The tables are now mapped for the IOMMU's own device.
+- **Silent IOMMU faults** (`ba524a7b1`, probe 155): only the secure
+  interrupt was requested, which TrustZone keeps, and a stalled transaction
+  was never resumed. Both interrupts are requested now, and the handler
+  terminates a stalled transaction and returns `IRQ_HANDLED`.
+- **First `CP_ME_INIT` timed out** (`8e8b1cd7a`, probe 156): the devcoredump
+  showed the CP stopped at rptr 16 of the 18-dword ME_INIT with
+  `RBBM_STATUS 0x80004001`. Hangcheck recovery fixed it, and every later
+  hw_init worked. Recovery pulses `RBBM_SW_RESET_CMD` first; downstream
+  pulsed the core reset in the GFX3D footswitch, and there is no power
+  domain driver here. `a3xx_hw_init` now starts with the same soft reset.
+
+Probe 156 (`8e8b1cd7a`, boot sha `150c0d2f…`): `eglinfo -p gbm` reports
+`FD320`, phoc logs `Creating GLES2 renderer` on `/dev/dri/card0 (msm)`, and
+the fence counter ran past its wrap with no hangcheck or IOMMU fault. The
+UI is much smoother than with pixman. The pixman drop-in is gone from the
+rootfs.
+
+Open points:
+- `msm_devfreq_init` fails, so the GPU stays at its 450 MHz fast rate.
+- `vdd` and `vddcx` are dummy regulators; the GPU rail is whatever the
+  bootloader left on.
+- Moving from the bootloader route into fastboot failed twice while the GPU
+  had hung; a crash restart first, then the bootloader route, worked.

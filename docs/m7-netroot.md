@@ -112,6 +112,42 @@ The probe writes nothing into the export. It is shared state that every boot and
 every test image sees, so a probe that edits it turns one boot's experiment into
 the next boot's starting point.
 
+## Kernel modules and firmware: driver fixes without HBOOT
+
+The volume carries the modules of the flashed kernel and the firmware it needs:
+
+```sh
+tools/m7/netroot/rootfs.sh modules <build>/modroot   # modules_install tree, runs depmod
+tools/m7/netroot/rootfs.sh firmware <dir>            # adds to /usr/lib/firmware
+```
+
+`modules` replaces the whole release directory, so it must come from the build
+that is flashed (same `uname -r`). `firmware` may add device files such as the
+WLAN NVRAM; those stay in the local volume and never go into git.
+
+When `/newroot/usr/lib/modules/$(uname -r)/modules.dep` exists, the initramfs
+skips its own `m7-modules-load` and udev in the new root loads `msm` and the
+panel through their OF aliases (`M7_NETROOT_MODULES=newroot` on the console).
+Without it the initramfs copies load as before (`M7_NETROOT_MODULES=initramfs`).
+The initramfs copy used to win even when the volume had a newer one (probe 146),
+so every display fix cost a flash through HBOOT and a key press on the phone.
+
+A display driver fix is now one loop without touching the phone:
+
+```sh
+make -C <src> O=<build> ARCH=arm CROSS_COMPILE=arm-linux-gnu- \
+  M=<src>/drivers/gpu/drm/msm MO=<build>/drivers/gpu/drm/msm modules
+arm-linux-gnu-strip --strip-debug -o msm.ko <build>/drivers/gpu/drm/msm/msm.ko
+tools/m7/netroot/rootfs.sh put msm.ko \
+  /rootfs/usr/lib/modules/<release>/kernel/drivers/gpu/drm/msm/msm.ko
+tools/m7/netroot/rootfs.sh run chmod 0644 \
+  /rootfs/usr/lib/modules/<release>/kernel/drivers/gpu/drm/msm/msm.ko
+```
+
+then a SysRq crash restart (next section). The module has to match the
+flashed kernel's release and configuration; changes outside modules still need
+a new boot image.
+
 ## Why the banner comes first
 
 Probe 136 hung in exactly the opposite arrangement. The probe ran inside the

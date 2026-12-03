@@ -1935,3 +1935,63 @@ besides the PIO reads that hang. It matches the ~40 s crash loop seen before
 the udev rules went in, and has not come back in the two boots since (306 s
 and 635 s). Open: the eMMC host (`12400000.mmc`, ADM DMA) needs its own pass
 before anything on the phone may read the eMMC.
+
+### 2026-12-03: Probes 145–149 — the panel shows a picture, modesets repeat
+
+The network root now carries the flashed kernel's modules and firmware
+(`rootfs.sh modules|firmware`, `00dc3c1cb`). The KMS selftest sets the panel
+mode instead of only listing it (`795bd6b32`), and `modetest -M msm -s
+46:1080x1920` put the SMPTE test pattern on the physical panel, confirmed by
+eye. This is the first picture mainline has drawn on this phone.
+
+Repeating that was the harder part. A command-mode panel keeps its last frame
+in its own memory, so a picture that stays visible proves nothing about the
+modesets after it. On the kernel side every second modeset hung with
+`flip_done timed out` and a flat MDP interrupt counter. It took four fixes:
+
+- `fc5ef2876`: stop the per-frame kick before the encoder lets go of the DSI
+  host. That made stopping the pattern clean, but probe 146 still hung on the
+  next modeset.
+- Probe 146, drm.debug: closing modetest removes its framebuffer (RMFB), which
+  disables the only plane. `crtc_flush` then flushed only the mixer
+  (`flush=00000001`). An overlay kicked with nothing staged never reports done,
+  so neither DMA_P_DONE nor the flip event came. `3e247492c` completed such
+  frames in software.
+- Probe 147: completing them at once also marked the frame still in flight as
+  done, and the next kick hit a streaming DMA. `a29496ce2` queues empty frames
+  behind the one in flight. Probe 148 still hung, two runs out of twelve.
+- Probe 149 moved the display modules into the network root (`12e77189e`, see
+  below). With kick tracing, probes 150/151 showed the real hang: a refresh
+  kick between the state swap and `atomic_flush`. `crtc->state` already
+  showed the new plane, but the latched registers still pointed at modetest's
+  framebuffer, which had been freed 90 ms earlier. `70156ac9d` holds back the
+  flush of an empty command frame, tracks in `hw_empty` that the latched
+  registers are stale, completes frames in software until a plane is flushed
+  again, and allows no kick between `atomic_begin` and `atomic_flush`.
+
+Result with `70156ac9d`: 10/10 modesets under drm.debug, 20/20 without it,
+the KMS selftest at `M7_KMS_MODESET_RC=0`, and no timeout or WARNING in
+dmesg. A different pattern (`-F tiles`) then replaced the SMPTE picture on
+the panel, so the new modeset reached the glass. 213 Python tests pass.
+
+### 2026-12-03: Display fixes no longer need HBOOT
+
+Before the handover the initramfs loaded its own `msm.ko`, so a fix in the
+volume had no effect (found in probe 146). Every driver iteration cost a flash
+plus a key press on the phone. Since `12e77189e` the initramfs skips its
+module load when the new root has `modules.dep` for the running kernel, and
+udev there loads `msm` and the panel through their OF aliases
+(`M7_NETROOT_MODULES=newroot`). Probes 150–152 were only a module swap in the
+volume plus a SysRq restart, without HBOOT. The loop is in
+`docs/m7-netroot.md`.
+
+Side notes from the day:
+
+- The phone felt warm. CPU0 read 50 °C right after boot and 37–49 °C under
+  the modeset loops; the trip points are 75/110 °C. There is no cpufreq,
+  cooling device or battery driver yet, so nothing would throttle.
+- `m7_restart crash` twice reported "the phone did not go down after the
+  SysRq crash", while `echo c > /proc/sysrq-trigger` through `m7_console`
+  restarted it as expected. The bench's restart path needs a look.
+- After a SysRq restart the phone can stay off USB for more than a minute
+  before Linux reappears; the bench has to wait longer than 120 status polls.

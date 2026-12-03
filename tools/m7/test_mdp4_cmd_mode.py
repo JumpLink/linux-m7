@@ -129,6 +129,34 @@ class Mdp4SoftVblankTest(unittest.TestCase):
         self.assertLess(body.index("cancel_delayed_work_sync"),
                         body.index("mdp4_disable(mdp4_kms)"))
 
+    def _body(self, name):
+        body = CRTC[CRTC.index(f"static void {name}("):]
+        return body[:body.index("\n}\n")]
+
+    def test_an_empty_command_frame_is_never_flushed(self):
+        # An overlay kicked with nothing staged hangs until reset (probe 149).
+        flush = self._body("crtc_flush")
+        self.assertIn("mdp4_crtc->cmd_mode && !flush", flush)
+        self.assertLess(flush.index("cmd_mode && !flush"),
+                        flush.index("REG_MDP4_OVERLAY_FLUSH"))
+
+    def test_no_kick_while_the_registers_are_half_written(self):
+        self.assertIn("updating = true", self._body("mdp4_crtc_atomic_begin"))
+        flush = self._body("mdp4_crtc_atomic_flush")
+        self.assertLess(flush.index("updating = false"),
+                        flush.index("mdp4_crtc_kick_cmd(crtc)"))
+        kick = self._body("mdp4_crtc_kick_cmd")
+        self.assertLess(kick.index("mdp4_crtc->updating"),
+                        kick.index("REG_MDP4_OVLP0_KICK"))
+
+    def test_emptiness_follows_the_latched_registers(self):
+        # crtc->state is swapped before the registers are written; a kick in
+        # between started the overlay on a freed framebuffer (probe 151).
+        kick = self._body("mdp4_crtc_kick_cmd")
+        self.assertNotIn("plane_mask", kick)
+        self.assertLess(kick.index("hw_empty"), kick.index("REG_MDP4_OVLP0_KICK"))
+        self.assertIn("hw_empty = !flush", self._body("crtc_flush"))
+
 
 if __name__ == "__main__":
     unittest.main()

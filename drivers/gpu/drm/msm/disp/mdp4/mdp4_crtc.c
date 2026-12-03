@@ -39,6 +39,20 @@ struct mdp4_crtc {
 	bool streaming;
 	bool frame_inflight;
 	bool frame_dirty;
+	/*
+	 * Between atomic_begin and atomic_flush the registers are half written:
+	 * a kick then starts the overlay on the previous flushed state, which
+	 * may still point at a framebuffer that is already gone (probe 149).
+	 */
+	bool updating;
+	/*
+	 * The last flush was held back because no plane was staged: the
+	 * latched registers may still point at a framebuffer that is already
+	 * gone, so no kick may start the overlay until a plane is flushed.
+	 * crtc->state cannot tell: it is swapped before the registers are
+	 * written (probe 151).
+	 */
+	bool hw_empty;
 	unsigned long frame_kicked;
 	spinlock_t frame_lock;
 
@@ -111,6 +125,25 @@ static void crtc_flush(struct drm_crtc *crtc)
 	drm_atomic_crtc_for_each_plane(plane, crtc) {
 		enum mdp4_pipe pipe_id = mdp4_plane_pipe(plane);
 		flush |= pipe2flush(pipe_id);
+	}
+
+	/*
+	 * A command-mode overlay kicked with nothing staged never reports done
+	 * and answers no later kick (probe 149). Leave an empty frame unflushed:
+	 * nothing kicks the overlay while it is empty, and the next frame with a
+	 * plane flushes the mixer together with its pipe.
+	 */
+	if (mdp4_crtc->cmd_mode) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
+		mdp4_crtc->hw_empty = !flush;
+		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+	}
+	if (mdp4_crtc->cmd_mode && !flush) {
+		DBG("%s: flush: empty, held back", mdp4_crtc->name);
+		mdp4_crtc->flushed_mask = 0;
+		return;
 	}
 
 	flush |= ovlp2flush(mdp4_crtc->ovlp);
@@ -496,6 +529,12 @@ static void mdp4_crtc_atomic_begin(struct drm_crtc *crtc,
 				   struct drm_atomic_state *state)
 {
 	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	unsigned long flags;
+
+	spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
+	mdp4_crtc->updating = true;
+	spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+
 	DBG("%s: begin", mdp4_crtc->name);
 }
 
@@ -540,12 +579,20 @@ static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)
 	spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
 	if (!mdp4_crtc->streaming) {
 		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		DBG("%s: kick: not streaming", mdp4_crtc->name);
+		return;
+	}
+	if (mdp4_crtc->updating) {
+		mdp4_crtc->frame_dirty = true;
+		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		DBG("%s: kick: updating", mdp4_crtc->name);
 		return;
 	}
 	if (mdp4_crtc->frame_inflight &&
 	    !time_after(jiffies, mdp4_crtc->frame_kicked + HZ / 10)) {
 		mdp4_crtc->frame_dirty = true;
 		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		DBG("%s: kick: deferred", mdp4_crtc->name);
 		return;
 	}
 	/*
@@ -553,9 +600,10 @@ static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)
 	 * it early let the next kick hit a DMA still streaming and hung the
 	 * overlay processor (probe 147, modetest's RMFB 56 ms after its flip).
 	 */
-	if (!crtc->state->plane_mask) {
+	if (mdp4_crtc->hw_empty) {
 		mdp4_crtc->frame_dirty = false;
 		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		DBG("%s: kick: empty", mdp4_crtc->name);
 		mdp4_crtc_frame_empty(crtc);
 		return;
 	}
@@ -566,6 +614,8 @@ static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)
 
 	mdp_irq_register(&get_kms(crtc)->base, &mdp4_crtc->vblank);
 	mdp_irq_register(&get_kms(crtc)->base, &mdp4_crtc->overlay_done);
+	DBG("%s: kick: flush=%08x", mdp4_crtc->name,
+	    mdp4_read(get_kms(crtc), REG_MDP4_OVERLAY_FLUSH));
 	mdp4_write(get_kms(crtc), REG_MDP4_OVLP0_KICK, 0);
 }
 
@@ -659,6 +709,10 @@ static void mdp4_crtc_atomic_flush(struct drm_crtc *crtc,
 	blend_setup(crtc);
 	crtc_flush(crtc);
 	request_pending(crtc, PENDING_FLIP);
+
+	spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
+	mdp4_crtc->updating = false;
+	spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
 
 	mdp4_crtc_kick_cmd(crtc);
 }
@@ -840,6 +894,7 @@ static void mdp4_crtc_overlay_done_irq(struct mdp_irq *irq, uint32_t irqstatus)
 	struct drm_crtc *crtc = &mdp4_crtc->base;
 
 	mdp_irq_unregister(&get_kms(crtc)->base, &mdp4_crtc->overlay_done);
+	DBG("%s: overlay done", mdp4_crtc->name);
 	mdp4_write(get_kms(crtc), REG_MDP4_DMA_P_KICK, 0);
 }
 

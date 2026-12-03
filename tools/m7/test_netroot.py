@@ -284,8 +284,9 @@ class RootfsImageTest(unittest.TestCase):
                 self.assertIn(package, packages)
         # phosh.service runs as uid 1000 and needs the DRM and input nodes.
         self.assertIn("useradd -m -u 1000 -G video,render,input,audio", CONTAINERFILE)
-        # No GPU: EGL fails and phoc exits without the pixman renderer.
-        self.assertIn("'Environment=WLR_RENDERER=pixman'", CONTAINERFILE)
+        # Probe 156: phoc renders with GLES2 on the Adreno 320; pixman was
+        # only the fallback while there was no GPU driver.
+        self.assertNotIn("WLR_RENDERER=pixman", CONTAINERFILE)
         # upowerd failed at step USER with PrivateUsers=yes on this kernel,
         # and gsd-power restarted forever.
         self.assertIn("'PrivateUsers=no'", CONTAINERFILE)

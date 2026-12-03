@@ -109,18 +109,15 @@ RUN systemctl enable m7-wdtpet.service \
  && systemctl enable getty@tty1.service serial-getty@ttyGS0.service
 
 # Phosh on the panel. Debian's phosh.service runs the session as uid 1000.
-# There is no GPU driver yet, so phoc renders with pixman; EGL fails without
-# it and phoc exits. upowerd cannot start with PrivateUsers=yes on this
-# kernel ("Failed to set up user namespacing"), and gsd-power waits for it.
+# phoc renders with GLES2 on the Adreno 320 (freedreno), which made the UI
+# much smoother than pixman. upowerd cannot start with PrivateUsers=yes on
+# this kernel ("Failed to set up user namespacing"), and gsd-power waits for it.
 # logind powered the phone off on a short Power press, which only a cold
 # start by hand undoes. Lock screen and idle blanking are off for bring-up.
 RUN useradd -m -u 1000 -G video,render,input,audio -s /bin/bash m7 \
  && passwd -d m7 \
- && mkdir -p /etc/systemd/system/phosh.service.d \
-             /etc/systemd/system/upower.service.d \
+ && mkdir -p /etc/systemd/system/upower.service.d \
              /etc/systemd/logind.conf.d \
- && printf '%s\n' '[Service]' 'Environment=WLR_RENDERER=pixman' \
-      > /etc/systemd/system/phosh.service.d/m7-pixman.conf \
  && printf '%s\n' '[Service]' 'PrivateUsers=no' \
       > /etc/systemd/system/upower.service.d/m7-no-userns.conf \
  && printf '%s\n' '[Login]' 'HandlePowerKey=ignore' 'HandlePowerKeyLongPress=ignore' \

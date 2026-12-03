@@ -1992,6 +1992,13 @@ Side notes from the day:
   cooling device or battery driver yet, so nothing would throttle.
 - `m7_restart crash` twice reported "the phone did not go down after the
   SysRq crash", while `echo c > /proc/sysrq-trigger` through `m7_console`
-  restarted it as expected. The bench's restart path needs a look.
+  restarted it as expected. Cause: the bench sent `sync; echo c`, and `sync`
+  blocks on the NFS root while the export is slow or gone. Reproduced with
+  the export stopped. werkstatt `62c9c63e2d` runs `sync` in the background
+  and sends the crash as a line of shell builtins. With the export stopped,
+  the restart now takes 11 s.
+- The blocked `sync` from that reproduction finished only after the export
+  came back, and the crash it released kept the phone off USB for about
+  three minutes before Linux came back.
 - After a SysRq restart the phone can stay off USB for more than a minute
   before Linux reappears; the bench has to wait longer than 120 status polls.

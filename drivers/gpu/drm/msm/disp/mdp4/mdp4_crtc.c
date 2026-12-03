@@ -542,15 +542,21 @@ static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)
 		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
 		return;
 	}
-	if (!crtc->state->plane_mask) {
-		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
-		mdp4_crtc_frame_empty(crtc);
-		return;
-	}
 	if (mdp4_crtc->frame_inflight &&
 	    !time_after(jiffies, mdp4_crtc->frame_kicked + HZ / 10)) {
 		mdp4_crtc->frame_dirty = true;
 		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		return;
+	}
+	/*
+	 * An empty frame waits for the one in flight like any other: finishing
+	 * it early let the next kick hit a DMA still streaming and hung the
+	 * overlay processor (probe 147, modetest's RMFB 56 ms after its flip).
+	 */
+	if (!crtc->state->plane_mask) {
+		mdp4_crtc->frame_dirty = false;
+		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		mdp4_crtc_frame_empty(crtc);
 		return;
 	}
 	mdp4_crtc->frame_inflight = true;

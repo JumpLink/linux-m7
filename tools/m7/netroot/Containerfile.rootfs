@@ -142,6 +142,10 @@ RUN mkdir -p /etc/systemd/system.conf.d \
  && printf '%s\n' '[Manager]' 'LogTarget=kmsg' 'LogLevel=info' \
       > /etc/systemd/system.conf.d/m7-bringup.conf
 
+# qcom-cpufreq-nvmem matches the machine compatible, not a device, so udev has
+# no modalias to load it by; the Krait clock and SAW modules come by modalias.
+RUN printf '%s\n' 'qcom_cpufreq_nvmem' > /etc/modules-load.d/m7-cpufreq.conf
+
 # The initramfs configures the USB link by hand; NetworkManager must not take
 # the address away again.
 RUN printf '%s\n' \

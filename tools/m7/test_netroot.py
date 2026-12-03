@@ -312,6 +312,13 @@ class RootfsImageTest(unittest.TestCase):
         self.assertIn("'LogTarget=kmsg'", CONTAINERFILE)
 
 
+    def test_cpufreq_loads_without_a_modalias(self):
+        # Probe 152: spm, kpss_xcc and krait_cc came up by modalias,
+        # qcom_cpufreq_nvmem did not and left the CPUs without cpufreq.
+        self.assertIn(
+            "'qcom_cpufreq_nvmem' > /etc/modules-load.d/m7-cpufreq.conf", CONTAINERFILE
+        )
+
 class SyscallNumberTest(unittest.TestCase):
     """Freestanding helpers carry their own syscall numbers; check them."""
 

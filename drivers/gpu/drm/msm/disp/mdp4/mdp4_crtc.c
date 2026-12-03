@@ -499,6 +499,27 @@ static void mdp4_crtc_atomic_begin(struct drm_crtc *crtc,
 	DBG("%s: begin", mdp4_crtc->name);
 }
 
+static void mdp4_crtc_vblank_irq(struct mdp_irq *irq, uint32_t irqstatus);
+
+/*
+ * With no plane staged the overlay processor never reports done, so neither
+ * DMA_P_DONE nor the flip event would ever follow: closing modetest removed its
+ * framebuffer, the commit that disabled the plane waited forever, and every
+ * commit after it timed out in flip_done (probe 146). The panel keeps its last
+ * frame in its own memory; finish the empty frame here as the interrupt would.
+ */
+static void mdp4_crtc_frame_empty(struct drm_crtc *crtc)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	unsigned long flags;
+
+	local_irq_save(flags);
+	mdp4_crtc_vblank_irq(&mdp4_crtc->vblank, 0);
+	drm_crtc_handle_vblank(crtc);
+	mdp4_crtc_frame_done(crtc);
+	local_irq_restore(flags);
+}
+
 /*
  * Command mode panels only get a frame when the overlay processor runs and its
  * result is then pushed through the DMA engine.
@@ -519,6 +540,11 @@ static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)
 	spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
 	if (!mdp4_crtc->streaming) {
 		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		return;
+	}
+	if (!crtc->state->plane_mask) {
+		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		mdp4_crtc_frame_empty(crtc);
 		return;
 	}
 	if (mdp4_crtc->frame_inflight &&

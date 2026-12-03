@@ -229,6 +229,20 @@ class MsmIommuOwnershipTest(unittest.TestCase):
             insert.index("if (master->num_mids == MAX_NUM_MIDS)"),
         )
 
+    def test_page_tables_are_mapped_for_the_iommu_itself(self):
+        # Probe 153: the GPU bind mapped a GEM object through MDP4's ARM DMA
+        # ops into an msm_iommu domain; allocating a table under pgtlock then
+        # mapped it through the master's ops, re-entered msm_iommu_map() and
+        # spun on pgtlock with interrupts off.
+        attach = function_body(MSM_IOMMU_CORE.read_text(), r"static int msm_iommu_attach_dev")
+
+        self.assertNotIn("priv->dev = dev;", attach)
+        self.assertIn("priv->dev = iommu->dev;", attach)
+        self.assertLess(
+            attach.index("priv->dev = iommu->dev;"),
+            attach.index("ret = msm_iommu_domain_config(priv);"),
+        )
+
     def test_page_table_configuration_failure_stops_attach(self):
         attach = function_body(MSM_IOMMU_CORE.read_text(), r"static int msm_iommu_attach_dev")
 

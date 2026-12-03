@@ -421,7 +421,24 @@ static int msm_iommu_attach_dev(struct iommu_domain *domain, struct device *dev,
 
 	/* A domain can be restored after a failed attach without reallocating it. */
 	if (!priv->iop) {
-		priv->dev = dev;
+		/*
+		 * The IOMMU walks the page tables, so map them for the IOMMU's
+		 * own device. The master may still carry ARM DMA ops backed by
+		 * this very domain: a table allocated under pgtlock would then
+		 * be mapped through msm_iommu_map() and take pgtlock again.
+		 */
+		priv->dev = NULL;
+		spin_lock_irqsave(&msm_iommu_lock, flags);
+		list_for_each_entry(iommu, &qcom_iommu_devices, dev_node) {
+			if (find_master_for_dev(iommu, dev)) {
+				priv->dev = iommu->dev;
+				break;
+			}
+		}
+		spin_unlock_irqrestore(&msm_iommu_lock, flags);
+		if (!priv->dev)
+			return -ENODEV;
+
 		ret = msm_iommu_domain_config(priv);
 		if (ret) {
 			dev_err(dev, "failed to configure IOMMU domain: %d\n", ret);

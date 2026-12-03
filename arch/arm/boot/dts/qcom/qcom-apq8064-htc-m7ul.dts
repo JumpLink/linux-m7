@@ -4,6 +4,7 @@
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/mfd/qcom-rpm.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/thermal/thermal.h>
 
 #include "qcom-apq8064-v2.0.dtsi"
 #include "pm8821.dtsi"
@@ -117,6 +118,164 @@
 		regmap = <&ps_hold>;
 		offset = <0x0>;
 		value = <0x0>;
+	};
+
+	/*
+	 * Speed bin 1, PVS bin 2 (efuse 0x700c0 on this unit), from HTC's
+	 * acpuclock-8064.c tbl_PVS2_1700MHz plus its default 25 mV boost.
+	 * Capped at 1458 MHz until the L2, vdd_mem and vdd_dig scaling the
+	 * downstream table pairs with the higher steps exists here.
+	 */
+	cpu_opp_table: opp-table-cpu {
+		compatible = "operating-points-v2-krait-cpu";
+		nvmem-cells = <&pvs_efuse>;
+
+		opp-384000000 {
+			opp-hz = /bits/ 64 <384000000>;
+			opp-microvolt-speed1-pvs2-v0 = <950000>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-486000000 {
+			opp-hz = /bits/ 64 <486000000>;
+			opp-microvolt-speed1-pvs2-v0 = <950000>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-594000000 {
+			opp-hz = /bits/ 64 <594000000>;
+			opp-microvolt-speed1-pvs2-v0 = <950000>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-702000000 {
+			opp-hz = /bits/ 64 <702000000>;
+			opp-microvolt-speed1-pvs2-v0 = <950000>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-810000000 {
+			opp-hz = /bits/ 64 <810000000>;
+			opp-microvolt-speed1-pvs2-v0 = <962500>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-918000000 {
+			opp-hz = /bits/ 64 <918000000>;
+			opp-microvolt-speed1-pvs2-v0 = <975000>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-1026000000 {
+			opp-hz = /bits/ 64 <1026000000>;
+			opp-microvolt-speed1-pvs2-v0 = <1000000>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-1134000000 {
+			opp-hz = /bits/ 64 <1134000000>;
+			opp-microvolt-speed1-pvs2-v0 = <1025000>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-1242000000 {
+			opp-hz = /bits/ 64 <1242000000>;
+			opp-microvolt-speed1-pvs2-v0 = <1037500>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-1350000000 {
+			opp-hz = /bits/ 64 <1350000000>;
+			opp-microvolt-speed1-pvs2-v0 = <1062500>;
+			opp-supported-hw = <0x2>;
+		};
+
+		opp-1458000000 {
+			opp-hz = /bits/ 64 <1458000000>;
+			opp-microvolt-speed1-pvs2-v0 = <1100000>;
+			opp-supported-hw = <0x2>;
+		};
+	};
+
+	kraitcc: clock-controller {
+		compatible = "qcom,krait-cc-v1";
+		clocks = <&gcc PLL9>, <&gcc PLL10>, <&gcc PLL16>, <&gcc PLL17>,
+			 <&gcc PLL12>, <&acc0>, <&acc1>, <&acc2>, <&acc3>,
+			 <&l2cc>, <&pxo_board>;
+		clock-names = "hfpll0", "hfpll1", "hfpll2", "hfpll3",
+			      "hfpll_l2", "acpu0_aux", "acpu1_aux", "acpu2_aux",
+			      "acpu3_aux", "acpu_l2_aux", "qsb";
+		#clock-cells = <1>;
+	};
+};
+
+&cpu0 {
+	clocks = <&kraitcc 0>;
+	operating-points-v2 = <&cpu_opp_table>;
+	cpu-supply = <&saw0_vreg>;
+	#cooling-cells = <2>;
+};
+
+&cpu1 {
+	clocks = <&kraitcc 1>;
+	operating-points-v2 = <&cpu_opp_table>;
+	cpu-supply = <&saw1_vreg>;
+	#cooling-cells = <2>;
+};
+
+&cpu2 {
+	clocks = <&kraitcc 2>;
+	operating-points-v2 = <&cpu_opp_table>;
+	cpu-supply = <&saw2_vreg>;
+	#cooling-cells = <2>;
+};
+
+&cpu3 {
+	clocks = <&kraitcc 3>;
+	operating-points-v2 = <&cpu_opp_table>;
+	cpu-supply = <&saw3_vreg>;
+	#cooling-cells = <2>;
+};
+
+&qfprom {
+	pvs_efuse: pvs@c0 {
+		reg = <0xc0 0x4>;
+	};
+};
+
+&{/thermal-zones/cpu0-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&cpu_alert0>;
+			cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/cpu1-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&cpu_alert1>;
+			cooling-device = <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/cpu2-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&cpu_alert2>;
+			cooling-device = <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/cpu3-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&cpu_alert3>;
+			cooling-device = <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
 	};
 };
 

@@ -261,9 +261,11 @@ class MsmIommuOwnershipTest(unittest.TestCase):
             attach.index("if (!priv->iop)"),
             attach.index("ret = msm_iommu_domain_config(priv);"),
         )
+        # The table allocation sleeps, so it runs before the lock that
+        # programs the contexts (the IOMMU lookup takes it only briefly).
         self.assertLess(
             attach.index("ret = msm_iommu_domain_config(priv);"),
-            attach.index("spin_lock_irqsave(&msm_iommu_lock, flags);"),
+            attach.rindex("spin_lock_irqsave(&msm_iommu_lock, flags);"),
         )
 
     def test_domain_owns_page_table_ops_until_it_is_freed(self):

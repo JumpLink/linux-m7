@@ -88,6 +88,8 @@ static void mdp4_dsi_encoder_disable(struct drm_encoder *encoder)
 	if (!mdp4_dsi_encoder->enabled)
 		return;
 
+	mdp4_crtc_stop_cmd(encoder->crtc);
+
 	mdp4_write(mdp4_kms, REG_MDP4_DSI_ENABLE, 0);
 
 	/*

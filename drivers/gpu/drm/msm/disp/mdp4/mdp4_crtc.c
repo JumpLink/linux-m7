@@ -35,6 +35,8 @@ struct mdp4_crtc {
 	 */
 	struct delayed_work refresh_work;
 	bool vblank_wanted;
+	/* The encoder streams to the DSI host: only then may a frame be kicked. */
+	bool streaming;
 	bool frame_inflight;
 	bool frame_dirty;
 	unsigned long frame_kicked;
@@ -515,6 +517,10 @@ static void mdp4_crtc_kick_cmd(struct drm_crtc *crtc)
 	 * DMA_P_DONE arrives; a lost DONE only blocks for 100 ms.
 	 */
 	spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
+	if (!mdp4_crtc->streaming) {
+		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+		return;
+	}
 	if (mdp4_crtc->frame_inflight &&
 	    !time_after(jiffies, mdp4_crtc->frame_kicked + HZ / 10)) {
 		mdp4_crtc->frame_dirty = true;
@@ -551,12 +557,45 @@ void mdp4_crtc_frame_done(struct drm_crtc *crtc)
 
 	spin_lock(&mdp4_crtc->frame_lock);
 	mdp4_crtc->frame_inflight = false;
-	again = mdp4_crtc->frame_dirty || mdp4_crtc->vblank_wanted;
+	again = mdp4_crtc->streaming &&
+		(mdp4_crtc->frame_dirty || mdp4_crtc->vblank_wanted);
 	spin_unlock(&mdp4_crtc->frame_lock);
 
 	if (again)
 		schedule_delayed_work(&mdp4_crtc->refresh_work,
 				      msecs_to_jiffies(16));
+}
+
+/*
+ * Called by the encoder before it lets go of the DSI host: no new frame, and
+ * the one in flight finishes first. Closing modetest disabled the CRTC with a
+ * frame on its way to the panel; afterwards the overlay processor answered no
+ * kick and raised no interrupt until the next reset (probe 145).
+ */
+void mdp4_crtc_stop_cmd(struct drm_crtc *crtc)
+{
+	struct mdp4_crtc *mdp4_crtc = to_mdp4_crtc(crtc);
+	unsigned long flags;
+	int i;
+
+	if (!mdp4_crtc->cmd_mode)
+		return;
+
+	spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
+	mdp4_crtc->streaming = false;
+	spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+	cancel_delayed_work_sync(&mdp4_crtc->refresh_work);
+
+	for (i = 0; i < 10 && READ_ONCE(mdp4_crtc->frame_inflight); i++)
+		msleep(10);
+	if (READ_ONCE(mdp4_crtc->frame_inflight))
+		dev_warn(crtc->dev->dev, "%s: frame still in flight at stop\n",
+			 mdp4_crtc->name);
+
+	spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
+	mdp4_crtc->frame_inflight = false;
+	mdp4_crtc->frame_dirty = false;
+	spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
 }
 
 /* Called with the drm vblank refcount going 0 <-> 1. */
@@ -862,6 +901,13 @@ void mdp4_crtc_set_intf(struct drm_crtc *crtc, enum mdp4_intf intf, int mixer)
 	mdp4_write(mdp4_kms, REG_MDP4_DISP_INTF_SEL, intf_sel);
 
 	mdp4_crtc_setup_blt(crtc);
+	if (mdp4_crtc->cmd_mode) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&mdp4_crtc->frame_lock, flags);
+		mdp4_crtc->streaming = true;
+		spin_unlock_irqrestore(&mdp4_crtc->frame_lock, flags);
+	}
 	mdp4_crtc_kick_cmd(crtc);
 }
 

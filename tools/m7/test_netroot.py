@@ -274,6 +274,38 @@ class RootfsImageTest(unittest.TestCase):
             self.assertIn("M7_KMS_MODE=1080x1920", log)
             self.assertIn("M7_KMS_MODESET_RC=0", log)
 
+    def test_phosh_starts_with_what_it_needs(self):
+        # Each of these failed on the phone on 2026-12-03 when missing.
+        packages = re.search(r"apt-get install -y --no-install-recommends(.*?)&& apt-get clean",
+                             CONTAINERFILE, re.S).group(1).split()
+        for package in ("gnome-session-bin", "gnome-session-common",
+                        "gnome-settings-daemon", "kbd", "phosh-mobile-tweaks"):
+            with self.subTest(package=package):
+                self.assertIn(package, packages)
+        # phosh.service runs as uid 1000 and needs the DRM and input nodes.
+        self.assertIn("useradd -m -u 1000 -G video,render,input,audio", CONTAINERFILE)
+        # No GPU: EGL fails and phoc exits without the pixman renderer.
+        self.assertIn("'Environment=WLR_RENDERER=pixman'", CONTAINERFILE)
+        # upowerd failed at step USER with PrivateUsers=yes on this kernel,
+        # and gsd-power restarted forever.
+        self.assertIn("'PrivateUsers=no'", CONTAINERFILE)
+        self.assertIn("systemctl enable phosh.service", CONTAINERFILE)
+        self.assertIn("systemctl set-default graphical.target", CONTAINERFILE)
+        self.assertNotIn("set-default multi-user.target", CONTAINERFILE)
+
+    def test_a_short_power_press_does_not_power_off(self):
+        # logind powered the phone off on a short press, and only a cold start
+        # by hand brought it back.
+        self.assertIn("'HandlePowerKey=ignore'", CONTAINERFILE)
+
+    def test_the_kms_probe_stays_off_the_panel_by_default(self):
+        # Phosh owns the panel now; a modeset from the probe would take DRM
+        # master from phoc. The probe runs by hand and logs to the journal.
+        self.assertNotIn("TTYPath=/dev/ttyGS0", CONTAINERFILE)
+        self.assertIn("'StandardOutput=journal'", CONTAINERFILE)
+        enable = re.findall(r"systemctl enable ([^\\\n]*)", CONTAINERFILE)
+        self.assertFalse(any("m7-kms-selftest" in line for line in enable))
+
     def test_systemd_logs_to_kmsg_from_the_rootfs(self):
         # The command line has no room for systemd.log_target (probe 141).
         self.assertIn("/etc/systemd/system.conf.d/m7-bringup.conf", CONTAINERFILE)

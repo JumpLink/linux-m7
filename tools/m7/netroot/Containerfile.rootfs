@@ -16,6 +16,8 @@ RUN apt-get update -qq \
       libdrm-tests mesa-utils libgl1-mesa-dri libegl1 libgles2 libgbm1 \
       libinput-tools evtest weston \
       phosh phoc squeekboard upower feedbackd iio-sensor-proxy \
+      gnome-session-bin gnome-session-common gnome-settings-daemon \
+      phosh-mobile-tweaks kbd \
       pipewire wireplumber \
       fonts-dejavu-core adwaita-icon-theme xkb-data gnome-themes-extra \
       alsa-utils \
@@ -60,7 +62,7 @@ RUN printf '%s\n' \
 RUN printf '%s\n' \
       '#!/bin/sh' \
       '# KMS acceptance probe for the M7 panel.' \
-      'exec >"${M7_KMS_LOG:-/run/m7-kms.log}" 2>&1' \
+      'if [ -n "${M7_KMS_LOG:-}" ]; then exec >"$M7_KMS_LOG" 2>&1; fi' \
       'echo "M7_KMS_BEGIN"' \
       'echo "M7_DRM_NODES=$(ls /dev/dri 2>/dev/null | tr "\n" " ")"' \
       'for d in /sys/class/drm/card*/status; do' \
@@ -83,22 +85,41 @@ RUN printf '%s\n' \
  && chmod 0755 /usr/local/sbin/m7-kms-selftest \
  && printf '%s\n' \
       '[Unit]' \
-      'Description=M7 KMS acceptance probe' \
-      'After=multi-user.target' \
+      'Description=M7 KMS acceptance probe (stop phosh first)' \
+      'Conflicts=phosh.service' \
       '' \
       '[Service]' \
       'Type=oneshot' \
       'ExecStart=/usr/local/sbin/m7-kms-selftest' \
-      'StandardOutput=tty' \
-      'TTYPath=/dev/ttyGS0' \
-      '' \
-      '[Install]' \
-      'WantedBy=multi-user.target' \
+      'StandardOutput=journal' \
       > /etc/systemd/system/m7-kms-selftest.service
 
-RUN systemctl enable m7-wdtpet.service m7-kms-selftest.service \
- && systemctl enable getty@tty1.service serial-getty@ttyGS0.service \
- && systemctl set-default multi-user.target
+RUN systemctl enable m7-wdtpet.service \
+ && systemctl enable getty@tty1.service serial-getty@ttyGS0.service
+
+# Phosh on the panel. Debian's phosh.service runs the session as uid 1000.
+# There is no GPU driver yet, so phoc renders with pixman; EGL fails without
+# it and phoc exits. upowerd cannot start with PrivateUsers=yes on this
+# kernel ("Failed to set up user namespacing"), and gsd-power waits for it.
+# logind powered the phone off on a short Power press, which only a cold
+# start by hand undoes. Lock screen and idle blanking are off for bring-up.
+RUN useradd -m -u 1000 -G video,render,input,audio -s /bin/bash m7 \
+ && passwd -d m7 \
+ && mkdir -p /etc/systemd/system/phosh.service.d \
+             /etc/systemd/system/upower.service.d \
+             /etc/systemd/logind.conf.d \
+ && printf '%s\n' '[Service]' 'Environment=WLR_RENDERER=pixman' \
+      > /etc/systemd/system/phosh.service.d/m7-pixman.conf \
+ && printf '%s\n' '[Service]' 'PrivateUsers=no' \
+      > /etc/systemd/system/upower.service.d/m7-no-userns.conf \
+ && printf '%s\n' '[Login]' 'HandlePowerKey=ignore' 'HandlePowerKeyLongPress=ignore' \
+      > /etc/systemd/logind.conf.d/m7-bringup.conf \
+ && printf '%s\n' '[org.gnome.desktop.screensaver]' 'lock-enabled=false' '' \
+      '[org.gnome.desktop.session]' 'idle-delay=uint32 0' \
+      > /usr/share/glib-2.0/schemas/90-m7-bringup.gschema.override \
+ && /usr/lib/arm-linux-gnueabihf/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas \
+ && systemctl enable phosh.service \
+ && systemctl set-default graphical.target
 
 # The eMMC runs in PIO mode on a 1-bit bus under mainline and reports read
 # errors at boot. udev's blkid scan of its ~40 partitions then hangs in

@@ -2002,3 +2002,34 @@ Side notes from the day:
   three minutes before Linux came back.
 - After a SysRq restart the phone can stay off USB for more than a minute
   before Linux reappears; the bench has to wait longer than 120 status polls.
+
+### 2026-12-03: Phosh, touch, four CPUs and fastboot from Linux
+
+Phosh runs on the netroot with `WLR_RENDERER=pixman` (no GPU). It needed a
+user 1000 in `video,render,input,audio`, `gnome-session-bin`,
+`gnome-session-common`, `gnome-settings-daemon`, `kbd` (for `chvt`) and
+`phosh-mobile-tweaks`, which `--no-install-recommends` had left out.
+`upower.service` fails with `PrivateUsers=yes` on this kernel and needs a
+`PrivateUsers=no` drop-in. logind powered the phone off on a short Power
+press; `HandlePowerKey=ignore` stops that while bringing up. The panel
+showed Phosh, but touch was dead.
+
+Touch: the Synaptics s3202 sat on L15 at 1.8 V, because the DT range
+1800000–2950000 gave the regulator core no reason to raise it. The
+controller sent one or two reports, reset on the first finger
+(`Failed to read irqs, code=-6`) and held its edge interrupt low. A test
+module that raised L15 to 2.95 V made touch work (125 interrupts, 118 F11
+reports). `c3ed32982` pins L15 at 2.95 V; downstream allows up to 3.0 V.
+
+Probe 150 (`c3ed32982`, boot sha `c72eb4c6…`) ships that fix and drops
+`nr_cpus=1` from the command line, a leftover from the stub hunt of probes
+139/140. All four Krait cores come up (`smp: Brought up 1 node, 4 CPUs`).
+There is still no cpufreq.
+
+Fastboot without a key press: a panic restart skips the reboot notifiers,
+so a reboot reason written to IMEM before the crash survives.
+`busybox devmem 0x2A03FF00 32 0x77665500` followed by
+`echo c > /proc/sysrq-trigger` lands in HBOOT fastboot (4–90 s), and
+`fastboot reboot` returns to Linux in 14–16 s; HBOOT resets the reason to
+`0x77665501` itself. werkstatt `51445a73f8` adds this as
+`m7_restart how=bootloader`. A flash now needs no hands while Linux runs.

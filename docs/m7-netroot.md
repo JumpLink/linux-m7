@@ -197,6 +197,16 @@ only works while Linux runs; in HBOOT the paths are:
 - Cold start — hold Power ~15 s until the phone is off, then hold Power again
   for a few seconds; a short press does not start it.
 
+To get into fastboot from a running Linux, set HBOOT's bootloader reason
+before the crash (the panic path does not overwrite it):
+
+```sh
+busybox devmem 0x2A03FF00 32 0x77665500; echo c > /proc/sysrq-trigger
+```
+
+The phone stops in fastboot, and `fastboot reboot` brings Linux back. The
+bench does both: `m7_restart how=bootloader`, then `how=fastboot_reboot`.
+
 A handover that crashes loops by itself, because each panic boots Linux again.
 Stopping the NFS export on the host breaks the loop: the probe's mount fails,
 the gate keeps the initramfs shell, and the pstore holds the crashed boot.

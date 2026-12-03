@@ -5,7 +5,8 @@
 # exported it, so the host user cannot read or write it directly. Every
 # operation therefore runs inside a container with the volume at /rootfs.
 #
-# Usage: netroot/rootfs.sh {populate|run <command...>|put <src> <dst>|get <src>}
+# Usage: netroot/rootfs.sh {populate|run <command...>|put <src> <dst>|get <src>|
+#                          modules <modroot>|firmware <dir>}
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -36,5 +37,36 @@ get)
 	[ $# -eq 2 ] || die "usage: $0 get <src>"
 	podman run --rm -v "$volume:/rootfs" "$image" cat "$2"
 	;;
-*) die "usage: $0 {populate|run|put|get}" ;;
+modules)
+	# The modules belong to a kernel build, not to the image: install the
+	# modules_install tree of the build that is flashed, replacing that release.
+	[ $# -eq 2 ] || die "usage: $0 modules <modroot>"
+	base=$(realpath "$2")/lib/modules
+	releases=("$base"/*/)
+	[ ${#releases[@]} -eq 1 ] && [ -d "${releases[0]}kernel" ] ||
+		die "expected exactly one kernel release under $base"
+	release=$(basename "${releases[0]}")
+	tar -C "$base" --exclude="$release/build" --exclude="$release/source" -cf - "$release" |
+		podman run --rm -i -v "$volume:/rootfs" "$image" sh -c '
+			set -e
+			rm -rf "/rootfs/usr/lib/modules/$1"
+			mkdir -p /rootfs/usr/lib/modules
+			tar -C /rootfs/usr/lib/modules --no-same-owner -xf -
+			depmod -b /rootfs "$1"
+			echo "installed $(find "/rootfs/usr/lib/modules/$1" -name "*.ko*" | wc -l) modules for $1"
+		' sh "$release"
+	;;
+firmware)
+	# Adds to /usr/lib/firmware; holds device files such as the WLAN NVRAM,
+	# which stay in the local volume only.
+	[ $# -eq 2 ] || die "usage: $0 firmware <dir>"
+	tar -C "$(realpath "$2")" -cf - . |
+		podman run --rm -i -v "$volume:/rootfs" "$image" sh -c '
+			set -e
+			mkdir -p /rootfs/usr/lib/firmware
+			tar -C /rootfs/usr/lib/firmware --no-same-owner -xf -
+			find /rootfs/usr/lib/firmware -type f | sed "s|^/rootfs||"
+		'
+	;;
+*) die "usage: $0 {populate|run|put|get|modules|firmware}" ;;
 esac

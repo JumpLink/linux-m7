@@ -218,6 +218,50 @@ class RootfsImageTest(unittest.TestCase):
         self.assertIn("/etc/udev/rules.d/61-m7-emmc-nowatch.rules", CONTAINERFILE)
         self.assertIn('KERNEL=="mmcblk1*", OPTIONS+="nowatch"', CONTAINERFILE)
 
+    def test_the_kms_probe_sets_the_panel_mode(self):
+        # Until probe 145 the probe read the connector's encoder id as the
+        # CRTC and found no mode on that line, so it never set one. This is
+        # the M7's modetest output, cut down.
+        modes = (
+            "Encoders:\nid\tcrtc\ttype\tpossible crtcs\tpossible clones\t\n"
+            "45\t41\tDSI\t0x00000001\t0x00000001\n47\t0\tTMDS\t0x00000002\t0x00000002\n\n"
+            "Connectors:\nid\tencoder\tstatus\t\tname\t\tsize (mm)\tmodes\tencoders\n"
+            "46\t45\tconnected\tDSI-1          \t58x103\t\t1\t45\n  modes:\n"
+            "\tindex name refresh (Hz) hdisp hss hse htot vdisp vss vse vtot\n"
+            "  #0 1080x1920 60.00 1080 1107 1117 1155 1920 1924 1926 1930 133749 "
+            "flags: ; type: preferred, driver\n  props:\n\t1 EDID:\n\n"
+            "CRTCs:\nid\tfb\tpos\tsize\n41\t48\t(0,0)\t(1080x1920)\n"
+            "  #0 1080x1920 60.00 1080 1107 1117 1155 1920 1924 1926 1930 133749\n"
+        )
+        block = re.search(
+            r"RUN printf '%s\\n' \\\n((?:(?!\nRUN ).)*?) \\\n\s*> /usr/local/sbin/m7-kms-selftest",
+            CONTAINERFILE, re.S,
+        )
+        self.assertIsNotNone(block)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            script = subprocess.run(
+                ["sh", "-c", "printf '%s\\n' \\\n" + block.group(1)],
+                check=True, capture_output=True, text=True,
+            ).stdout
+            (tmp / "selftest").write_text(script)
+            (tmp / "modes").write_text(modes)
+            (tmp / "modetest").write_text(
+                '#!/bin/sh\ncase "$*" in *-s*) echo "$*" >> "$M7_CALLS" ;; *) cat "$M7_MODES" ;; esac\n'
+            )
+            (tmp / "modetest").chmod(0o755)
+            env = {
+                "PATH": f"{tmp}:/usr/bin:/bin",
+                "M7_KMS_LOG": str(tmp / "log"),
+                "M7_CALLS": str(tmp / "calls"),
+                "M7_MODES": str(tmp / "modes"),
+            }
+            subprocess.run(["sh", str(tmp / "selftest")], check=True, env=env)
+            log = (tmp / "log").read_text()
+            self.assertEqual((tmp / "calls").read_text(), "-M msm -s 46:1080x1920\n")
+            self.assertIn("M7_KMS_MODE=1080x1920", log)
+            self.assertIn("M7_KMS_MODESET_RC=0", log)
+
     def test_systemd_logs_to_kmsg_from_the_rootfs(self):
         # The command line has no room for systemd.log_target (probe 141).
         self.assertIn("/etc/systemd/system.conf.d/m7-bringup.conf", CONTAINERFILE)

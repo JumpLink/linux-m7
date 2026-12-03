@@ -60,7 +60,7 @@ RUN printf '%s\n' \
 RUN printf '%s\n' \
       '#!/bin/sh' \
       '# KMS acceptance probe for the M7 panel.' \
-      'exec >/run/m7-kms.log 2>&1' \
+      'exec >"${M7_KMS_LOG:-/run/m7-kms.log}" 2>&1' \
       'echo "M7_KMS_BEGIN"' \
       'echo "M7_DRM_NODES=$(ls /dev/dri 2>/dev/null | tr "\n" " ")"' \
       'for d in /sys/class/drm/card*/status; do' \
@@ -70,14 +70,13 @@ RUN printf '%s\n' \
       'modetest -M msm -c -p -e' \
       'conn=$(modetest -M msm -c 2>/dev/null | awk "\$3 == \"connected\" { print \$1; exit }")' \
       'echo "M7_KMS_CONNECTOR=$conn"' \
-      'if [ -n "$conn" ]; then' \
-      '  crtc=$(modetest -M msm -c 2>/dev/null | awk -v c="$conn" "\$1 == c { print \$2; exit }")' \
-      '  mode=$(modetest -M msm -c 2>/dev/null | awk -v c="$conn" "\$1 == c { for (i = 6; i <= NF; i++) if (\$i ~ /^[0-9]+x[0-9]+$/) { print \$i; exit } }")' \
-      '  echo "M7_KMS_CRTC=$crtc MODE=$mode"' \
-      '  if [ -n "$crtc" ] && [ -n "$mode" ]; then' \
-      '    timeout 20 modetest -M msm -s "$conn@$crtc:$mode"' \
-      '    echo "M7_KMS_MODESET_RC=$?"' \
-      '  fi' \
+      '# The connector line holds the encoder, not the CRTC, and the modes follow' \
+      '# on their own lines; modetest picks the CRTC itself.' \
+      'mode=$(modetest -M msm -c 2>/dev/null | awk -v c="$conn" "\$1 == c { f = 1; next } f && /^[0-9]/ { exit } f && \$1 == \"#0\" { print \$2; exit }")' \
+      'echo "M7_KMS_MODE=$mode"' \
+      'if [ -n "$conn" ] && [ -n "$mode" ]; then' \
+      '  timeout 20 modetest -M msm -s "$conn:$mode" </dev/null' \
+      '  echo "M7_KMS_MODESET_RC=$?"' \
       'fi' \
       'echo "M7_KMS_END"' \
       > /usr/local/sbin/m7-kms-selftest \

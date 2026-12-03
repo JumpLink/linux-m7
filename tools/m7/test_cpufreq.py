@@ -105,6 +105,19 @@ class M7CpufreqTests(unittest.TestCase):
             self.assertIn(f"trip = <&cpu_alert{n}>;", zone)
             self.assertIn(f"cooling-device = <&cpu{n} THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;", zone)
 
+    def test_l2_runs_at_its_top_rate_on_pinned_rails(self):
+        # krait-cc forces an L2 it cannot read to 384 MHz, which halved CPU0
+        # (probe 151). HTC's L2(14) is 1134 MHz with vdd_dig (S3) and
+        # vdd_mem (L24) at 1.15 V.
+        kraitcc = block(self.dts, "kraitcc: clock-controller {")
+        self.assertIn("assigned-clocks = <&kraitcc 4>;", kraitcc)
+        self.assertIn("assigned-clock-rates = <1134000000>;", kraitcc)
+        for label in ("pm8921_s3: s3 {", "pm8921_l24: l24 {"):
+            rail = block(self.dts, label)
+            self.assertIn("regulator-always-on;", rail)
+            self.assertIn("regulator-min-microvolt = <1150000>;", rail)
+            self.assertIn("regulator-max-microvolt = <1150000>;", rail)
+
     def test_pvs_efuse_is_the_downstream_word(self):
         self.assertIn("pvs_efuse: pvs@c0 {\n\t\treg = <0xc0 0x4>;", self.dts)
 

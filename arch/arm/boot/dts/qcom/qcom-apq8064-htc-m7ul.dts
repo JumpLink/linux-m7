@@ -123,8 +123,8 @@
 	/*
 	 * Speed bin 1, PVS bin 2 (efuse 0x700c0 on this unit), from HTC's
 	 * acpuclock-8064.c tbl_PVS2_1700MHz plus its default 25 mV boost.
-	 * Capped at 1458 MHz until the L2, vdd_mem and vdd_dig scaling the
-	 * downstream table pairs with the higher steps exists here.
+	 * Capped at 1458 MHz: downstream raises the core voltage further above
+	 * that, and the L2 stays at one rate instead of following the CPUs.
 	 */
 	cpu_opp_table: opp-table-cpu {
 		compatible = "operating-points-v2-krait-cpu";
@@ -205,6 +205,8 @@
 		clock-names = "hfpll0", "hfpll1", "hfpll2", "hfpll3",
 			      "hfpll_l2", "acpu0_aux", "acpu1_aux", "acpu2_aux",
 			      "acpu3_aux", "acpu_l2_aux", "qsb";
+		assigned-clocks = <&kraitcc 4>;
+		assigned-clock-rates = <1134000000>;
 		#clock-cells = <1>;
 	};
 };
@@ -483,8 +485,13 @@
 			bias-pull-down;
 		};
 
+		/*
+		 * vdd_dig and vdd_mem at HTC's L2(14) level: the Krait L2 runs at
+		 * its fixed 1134 MHz top rate while nothing here scales it.
+		 */
 		pm8921_s3: s3 {
-			regulator-min-microvolt = <500000>;
+			regulator-always-on;
+			regulator-min-microvolt = <1150000>;
 			regulator-max-microvolt = <1150000>;
 			qcom,switch-mode-frequency = <4800000>;
 		};
@@ -551,6 +558,12 @@
 			regulator-min-microvolt = <2950000>;
 			regulator-max-microvolt = <2950000>;
 			bias-pull-down;
+		};
+
+		pm8921_l24: l24 {
+			regulator-always-on;
+			regulator-min-microvolt = <1150000>;
+			regulator-max-microvolt = <1150000>;
 		};
 
 		pm8921_lvs1: lvs1 {

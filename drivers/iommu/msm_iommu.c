@@ -734,7 +734,9 @@ fail:
 
 irqreturn_t msm_iommu_fault_handler(int irq, void *dev_id)
 {
+	static DEFINE_RATELIMIT_STATE(fault_rs, 5 * HZ, 4);
 	struct msm_iommu_dev *iommu = dev_id;
+	irqreturn_t handled = IRQ_NONE;
 	unsigned int fsr;
 	int i, ret;
 
@@ -745,9 +747,6 @@ irqreturn_t msm_iommu_fault_handler(int irq, void *dev_id)
 		goto fail;
 	}
 
-	pr_err("Unexpected IOMMU page fault!\n");
-	pr_err("base = %08x\n", (unsigned int)iommu->base);
-
 	ret = __enable_clocks(iommu);
 	if (ret)
 		goto fail;
@@ -755,16 +754,26 @@ irqreturn_t msm_iommu_fault_handler(int irq, void *dev_id)
 	for (i = 0; i < iommu->ncb; i++) {
 		fsr = GET_FSR(iommu->base, i);
 		if (fsr) {
-			pr_err("Fault occurred in context %d.\n", i);
-			pr_err("Interesting registers:\n");
-			print_ctx_regs(iommu->base, i);
+			if (__ratelimit(&fault_rs)) {
+				dev_err(iommu->dev,
+					"Unexpected IOMMU page fault in context %d\n", i);
+				print_ctx_regs(iommu->base, i);
+			}
 			SET_FSR(iommu->base, i, 0x4000000F);
+			/*
+			 * Contexts stall on a fault (CFCFG); a stalled
+			 * transaction waits for RESUME, so terminate it or the
+			 * master hangs for good.
+			 */
+			if (fsr & 0x40000000)
+				SET_RESUME(iommu->base, i, 1);
+			handled = IRQ_HANDLED;
 		}
 	}
 	__disable_clocks(iommu);
 fail:
 	spin_unlock(&msm_iommu_lock);
-	return 0;
+	return handled;
 }
 
 static struct iommu_ops msm_iommu_ops = {
@@ -795,7 +804,7 @@ static int msm_iommu_probe(struct platform_device *pdev)
 	struct resource *r;
 	resource_size_t ioaddr;
 	struct msm_iommu_dev *iommu;
-	int ret, par, val;
+	int ret, par, val, nirq, irq, i;
 
 	iommu = devm_kzalloc(&pdev->dev, sizeof(*iommu), GFP_KERNEL);
 	if (!iommu)
@@ -855,6 +864,26 @@ static int msm_iommu_probe(struct platform_device *pdev)
 	if (ret) {
 		pr_err("Request IRQ %d failed with ret=%d\n", iommu->irq, ret);
 		return ret;
+	}
+
+	/*
+	 * The second interrupt is the non-secure one. TrustZone keeps the
+	 * secure line on APQ8064, so context faults reach Linux only here;
+	 * the downstream driver requested just this one.
+	 */
+	nirq = platform_irq_count(pdev);
+	for (i = 1; i < nirq; i++) {
+		irq = platform_get_irq(pdev, i);
+		if (irq < 0)
+			return irq;
+		ret = devm_request_threaded_irq(iommu->dev, irq, NULL,
+						msm_iommu_fault_handler,
+						IRQF_ONESHOT | IRQF_SHARED,
+						"msm_iommu_nonsecure_irpt_handler",
+						iommu);
+		if (ret)
+			return dev_err_probe(iommu->dev, ret,
+					     "could not request IRQ %d\n", irq);
 	}
 
 	list_add(&iommu->dev_node, &qcom_iommu_devices);

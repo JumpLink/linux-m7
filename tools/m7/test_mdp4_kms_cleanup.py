@@ -229,6 +229,21 @@ class MsmIommuOwnershipTest(unittest.TestCase):
             insert.index("if (master->num_mids == MAX_NUM_MIDS)"),
         )
 
+    def test_context_faults_reach_linux_and_release_the_master(self):
+        # Probe 154: the GPU's CP stalled in CP_ME_INIT with no message.
+        # Only the secure interrupt was requested, and a stalled transaction
+        # was never resumed, so a GPU page fault hung the CP silently.
+        source = MSM_IOMMU_CORE.read_text()
+        probe = function_body(source, r"static int msm_iommu_probe")
+        handler = function_body(source, r"irqreturn_t msm_iommu_fault_handler")
+
+        self.assertIn("platform_irq_count(pdev)", probe)
+        self.assertIn('"msm_iommu_nonsecure_irpt_handler"', probe)
+        self.assertIn("SET_RESUME(iommu->base, i, 1);", handler)
+        self.assertIn("handled = IRQ_HANDLED;", handler)
+        self.assertIn("return handled;", handler)
+        self.assertNotIn("return 0;", handler)
+
     def test_page_tables_are_mapped_for_the_iommu_itself(self):
         # Probe 153: the GPU bind mapped a GEM object through MDP4's ARM DMA
         # ops into an msm_iommu domain; allocating a table under pgtlock then

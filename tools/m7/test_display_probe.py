@@ -61,8 +61,11 @@ class DisplayProbeTests(unittest.TestCase):
         self.assertIn("regulator-min-microvolt = <1800000>;", s4)
         self.assertIn("regulator-max-microvolt = <1800000>;", s4)
 
-    def test_gpu_stays_disabled_during_display_bringup(self):
-        self.assertIn('status = "disabled";', node_override(self.dts, "gpu"))
+    def test_gpu_follows_the_soc_default(self):
+        # The GPU was off while its bind failed with -19 (probe 111): the
+        # gfx3d stream IDs overflowed on a retried probe. That is fixed in
+        # msm_iommu, so the board keeps the dtsi's enabled GPU.
+        self.assertNotRegex(self.dts, r"\n&gpu \{")
 
 
 if __name__ == "__main__":

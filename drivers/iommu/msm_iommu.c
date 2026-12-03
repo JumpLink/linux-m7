@@ -670,17 +670,19 @@ static int insert_iommu_master(struct device *dev,
 	list_add(&master->list, &(*iommu)->ctx_list);
 
 found:
+	/*
+	 * The master outlives a deferred probe, so every retry translates the
+	 * same IDs again. Look for them before checking for room, or a master
+	 * that already holds all MAX_NUM_MIDS fails its second probe.
+	 */
+	for (sid = 0; sid < master->num_mids; sid++)
+		if (master->mids[sid] == spec->args[0])
+			return 0;
+
 	if (master->num_mids == MAX_NUM_MIDS) {
 		dev_err(dev, "Too many stream IDs for IOMMU master\n");
 		return -ENOMEM;
 	}
-
-	for (sid = 0; sid < master->num_mids; sid++)
-		if (master->mids[sid] == spec->args[0]) {
-			dev_warn(dev, "Stream ID 0x%x repeated; ignoring\n",
-				 sid);
-			return 0;
-		}
 
 	master->mids[master->num_mids++] = spec->args[0];
 	return 0;

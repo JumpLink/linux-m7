@@ -218,6 +218,17 @@ class MsmIommuOwnershipTest(unittest.TestCase):
         self.assertIn("failed to attach IOMMU domain: %d", attach)
         self.assertIn('dev_err(dev, "failed to attach IOMMU domain: %d\\n", ret);', attach)
 
+    def test_retranslated_stream_ids_do_not_fill_the_master(self):
+        # The GPU lists 32 IDs per gfx3d IOMMU. A probe deferred after the
+        # first IOMMU translated keeps a full master; the retry must find its
+        # IDs instead of failing with "Too many stream IDs" (probe 111).
+        insert = function_body(MSM_IOMMU_CORE.read_text(), r"static int insert_iommu_master")
+
+        self.assertLess(
+            insert.index("if (master->mids[sid] == spec->args[0])"),
+            insert.index("if (master->num_mids == MAX_NUM_MIDS)"),
+        )
+
     def test_page_table_configuration_failure_stops_attach(self):
         attach = function_body(MSM_IOMMU_CORE.read_text(), r"static int msm_iommu_attach_dev")
 

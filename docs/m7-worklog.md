@@ -2033,3 +2033,46 @@ so a reboot reason written to IMEM before the crash survives.
 `fastboot reboot` returns to Linux in 14–16 s; HBOOT resets the reason to
 `0x77665501` itself. werkstatt `51445a73f8` adds this as
 `m7_restart how=bootloader`. A flash now needs no hands while Linux runs.
+
+### 2026-12-03: Krait CPU frequency scaling
+
+Phosh with Pixman felt as slow on four CPUs as on one. `perf stat` showed
+why: without cpufreq CPU0 ran at the 1512 MHz HBOOT left on hfpll0 and
+CPU1–3 at about 533 MHz. md5 over a pipe managed 91 MB/s on CPU0 and 43
+on CPU1.
+
+The efuse word at `0x007000C0` decodes to speed bin 1, PVS bin 2, which
+selects HTC's `tbl_PVS2_1700MHz` in `acpuclock-8064.c`. The OPP table uses
+those voltages plus the default 25 mV `boost_uv` and stops at 1458 MHz.
+`971ee43de` drops a division by the unset `uV_step` from the SPM regulator
+registration. `7bcb42478` adds `kraitcc`, the PVS cell, the OPP table,
+per-CPU clocks, SAW supplies and cooling maps. The clock, SAW and cpufreq
+drivers are modules so a probe that hangs a core cannot hang every boot.
+
+Probe 151 loaded them one at a time from a blacklist. The SAWs went to
+1.3 V, then krait-cc found L2 and CPU1–3 at unreadable rates and forced
+them to 384 MHz. cpufreq came up on all four CPUs, but CPU0 dropped to
+45 MB/s: the L2 stayed at 384 MHz. `27ce06be0` assigns the L2 its
+downstream top rate of 1134 MHz and pins vdd_dig (S3) and vdd_mem (L24)
+at the 1.15 V that level requires.
+
+Probe 152 (`27ce06be0`, boot sha `07e9b61c…`):
+
+| | CPU0 | CPU1 | CPU2 | CPU3 |
+|---|---|---|---|---|
+| md5 before (MB/s) | 91 | 43 | 43 | 43 |
+| md5 probe 152 (MB/s) | 75 | 81 | 81 | 89 |
+
+60 s of md5 on all four cores at 1458 MHz peaked at 57 °C. The passive
+trip is at 75 °C. SAW VCTL follows the OPP: `0xA0` (1.10 V) at 1458 MHz,
+`0x94` (0.95 V) when schedutil drops a core. spm, kpss_xcc and krait_cc
+load by modalias. qcom_cpufreq_nvmem only checks the machine compatible,
+so `5ce969636` loads it from `modules-load.d`. After a crash restart all
+four policies come up on their own and Phosh stays active.
+
+Open points:
+- The L2 does not follow the CPUs, and S3 and L24 stay at 1.15 V even at
+  idle.
+- Above 1458 MHz downstream raises the core voltage further, so those
+  steps stay out.
+- Idle states for the SAW (`ARM_QCOM_SPM_CPUIDLE`) are not enabled yet.

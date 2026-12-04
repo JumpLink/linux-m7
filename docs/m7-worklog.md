@@ -2115,8 +2115,39 @@ UI is much smoother than with pixman. The pixman drop-in is gone from the
 rootfs.
 
 Open points:
-- `msm_devfreq_init` fails, so the GPU stays at its 450 MHz fast rate.
 - `vdd` and `vddcx` are dummy regulators; the GPU rail is whatever the
   bootloader left on.
 - Moving from the bootloader route into fastboot failed twice while the GPU
   had hung; a crash restart first, then the bootloader route, worked.
+
+### 2026-12-04: GPU frequency scaling
+
+The GPU stayed at 450 MHz. Three causes, one after the other:
+
+- **No devfreq** (`4bc82f030`, probe 158): `Couldn't initialize GPU devfreq`
+  was the stub of an unset `CONFIG_PM_DEVFREQ`. The SoC OPP table had only
+  450 and 27 MHz; the board adds HTC's 320, 200 and 128 MHz levels from
+  `board-m7-gpu.c` (`4c38dbdd8`).
+- **Busy counter wrapped** (`18d29b054`, probe 158): every boost hit
+  `WARN_ON(busy_time > ~0LU)` in `msm_devfreq_get_dev_status`. Resume
+  samples the busy counter before the first submit runs `hw_init`, whose
+  soft reset clears it; the next sample subtracted across the reset.
+  `msm_gpu_hw_init` now takes a new baseline.
+- **Load was always 100 %** (`baab12ff4`, probe 159): the `devfreq_monitor`
+  tracepoint showed `load=100` under es2gears. `a3xx_gpu_busy` read
+  `RBBM_PERFCTR_RBBM_1`, whose select register nobody programs; its reset
+  countable is `RBBM_ALAWYS_ON`. Reading the counters through `/dev/mem`
+  while the GPU was active: `RBBM_1` and `PWR_0` both advanced 225 M cycles
+  per 0.5 s, `PWR_1` about 35 M (15 %). Downstream reads `PWR_1`, which
+  `hw_init` already enables through `RBBM_RBBM_CTL`; so does a3xx now.
+
+Probe 160 (`baab12ff4`, boot sha `464be979…`): 282 transitions across all
+five levels in the first minutes of the Phosh session, most time at 27 and
+128 MHz, no warning, hangcheck or IOMMU fault.
+
+Bench notes: Phosh starts locked and blanks the panel after about two
+minutes idle; a locked session gets no frame callbacks, so a Wayland load
+test renders nothing. As uid 1000, `org.gnome.ScreenSaver.SetActive false`
+unlocks, and setting `org.gnome.Mutter.DisplayConfig.PowerSaveMode` to 0
+turns the panel back on. Register reads through `/dev/mem` are only safe
+while `power/runtime_status` is `active`.

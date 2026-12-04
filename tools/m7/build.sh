@@ -15,6 +15,9 @@ set -euo pipefail
 # over, so a test image can prove the export without risking the boot.
 # M7_WPA_SUPPLICANT_CONF optionally embeds a WPA configuration from outside
 # this repository; its contents, path and hash never enter the build manifest.
+# M7_COMPILE_ONLY=1 stops after the kernel and the ARM helpers, for a builder
+# container without mkbootimg; a second run with SKIP_KERNEL_BUILD=1 and
+# SKIP_READER_BUILD=1 packages them.
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 build=${1:-"$root/build/m7"}
@@ -25,7 +28,10 @@ firmware=${M7_FIRMWARE_DIR:-}
 wifi_tools=${M7_WIFI_TOOLS_DIR:-}
 wpa_config=${M7_WPA_SUPPLICANT_CONF:-}
 
-tools=(cpio gzip mkbootimg python3 readelf realpath)
+tools=(cpio gzip python3 readelf realpath)
+if [ "${M7_COMPILE_ONLY:-0}" != 1 ]; then
+	tools+=(mkbootimg)
+fi
 if [ "${SKIP_READER_BUILD:-0}" != 1 ]; then
 	tools+=("$cross"gcc)
 fi
@@ -134,6 +140,10 @@ if [ "${SKIP_KERNEL_BUILD:-0}" != 1 ]; then
 	rm -rf "$build/modroot"
 	make -C "$root" O="$build" ARCH=arm CROSS_COMPILE="$cross" \
 		INSTALL_MOD_PATH="$build/modroot" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
+fi
+if [ "${M7_COMPILE_ONLY:-0}" = 1 ]; then
+	echo "compiled into $build; package with SKIP_KERNEL_BUILD=1 SKIP_READER_BUILD=1"
+	exit 0
 fi
 kernel=$build/arch/arm/boot/zImage
 dtb=$build/arch/arm/boot/dts/qcom/$dtb_name.dtb

@@ -506,7 +506,12 @@ static u64 a3xx_gpu_busy(struct msm_gpu *gpu, unsigned long *out_sample_rate)
 {
 	u64 busy_cycles;
 
-	busy_cycles = gpu_read64(gpu, REG_A3XX_RBBM_PERFCTR_RBBM_1_LO);
+	/*
+	 * Power counter 1 counts busy cycles once RBBM_RBBM_CTL enables it.
+	 * RBBM_PERFCTR_RBBM_1 is never given a countable, and its reset
+	 * selection RBBM_ALAWYS_ON counts every cycle: devfreq saw 100% load.
+	 */
+	busy_cycles = gpu_read64(gpu, REG_A3XX_RBBM_PERFCTR_PWR_1_LO);
 	*out_sample_rate = clk_get_rate(gpu->core_clk);
 
 	return busy_cycles;

@@ -58,6 +58,15 @@ class A3xxDevfreqTest(unittest.TestCase):
                         hw_init.index("msm_devfreq_hw_init(gpu);"))
         self.assertIn("df->busy_cycles = gpu->funcs->gpu_busy(gpu, &sample_rate);", rebase)
 
+    def test_busy_cycles_come_from_the_busy_power_counter(self):
+        # Probe 159: RBBM_PERFCTR_RBBM_1 advanced exactly like PWR_0, 225 M
+        # cycles per 0.5 s at 450 MHz, while PWR_1 counted ~15 % under
+        # es2gears. devfreq read load=100 and never left 450 MHz.
+        busy = function_body(A3XX_GPU.read_text(), r"static u64 a3xx_gpu_busy")
+
+        self.assertIn("gpu_read64(gpu, REG_A3XX_RBBM_PERFCTR_PWR_1_LO)", busy)
+        self.assertNotIn("RBBM_PERFCTR_RBBM_1", busy.split("*/")[-1])
+
     def test_opp_table_has_the_downstream_levels(self):
         source = DTSI.read_text() + DTS.read_text()
         rates = {int(hz) for hz in re.findall(r"opp-hz = /bits/ 64 <(\d+)>;", source)}

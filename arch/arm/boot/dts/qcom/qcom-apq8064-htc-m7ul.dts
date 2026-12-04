@@ -239,6 +239,24 @@
 	#cooling-cells = <2>;
 };
 
+/*
+ * HTC board-m7-gpu.c: 450 MHz on the APQ8064AB, then 320, 200, 128 and
+ * 27 MHz. The SoC table has only the two ends, so devfreq could not step.
+ */
+&gpu_opp_table {
+	opp-320000000 {
+		opp-hz = /bits/ 64 <320000000>;
+	};
+
+	opp-200000000 {
+		opp-hz = /bits/ 64 <200000000>;
+	};
+
+	opp-128000000 {
+		opp-hz = /bits/ 64 <128000000>;
+	};
+};
+
 &qfprom {
 	pvs_efuse: pvs@c0 {
 		reg = <0xc0 0x4>;

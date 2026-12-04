@@ -8,6 +8,11 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 A3XX_GPU = ROOT / "drivers/gpu/drm/msm/adreno/a3xx_gpu.c"
+DTS = ROOT / "arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7ul.dts"
+DTSI = ROOT / "arch/arm/boot/dts/qcom/qcom-apq8064.dtsi"
+DEFCONFIG = ROOT / "arch/arm/configs/m7_defconfig"
+# HTC board-m7-gpu.c pwrlevels, with the APQ8064AB top level.
+DOWNSTREAM_GPU_HZ = {450000000, 320000000, 200000000, 128000000, 27000000}
 
 
 def function_body(source, declaration):
@@ -29,6 +34,23 @@ class A3xxHwInitTest(unittest.TestCase):
         self.assertLess(reset, release)
         self.assertLess(release, init.index("adreno_hw_init(gpu)"))
         self.assertLess(release, init.index("a3xx_me_init(gpu)"))
+
+
+
+class A3xxDevfreqTest(unittest.TestCase):
+    def test_devfreq_is_built_in(self):
+        # Probe 157: "Couldn't initialize GPU devfreq" was the stub of an
+        # unset CONFIG_PM_DEVFREQ, and the GPU stayed at 450 MHz.
+        config = DEFCONFIG.read_text().splitlines()
+        self.assertIn("CONFIG_PM_DEVFREQ=y", config)
+        self.assertIn("CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y", config)
+
+    def test_opp_table_has_the_downstream_levels(self):
+        source = DTSI.read_text() + DTS.read_text()
+        rates = {int(hz) for hz in re.findall(r"opp-hz = /bits/ 64 <(\d+)>;", source)}
+        board = DTS.read_text()
+        self.assertIn("&gpu_opp_table {", board)
+        self.assertLessEqual(DOWNSTREAM_GPU_HZ, rates)
 
 
 if __name__ == "__main__":

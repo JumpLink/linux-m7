@@ -7,7 +7,15 @@ mainline tree maintained at
 
 ## Status
 
-**2026-11-26: HTCdev unlock, TWRP recovery and adb are verified. Mainline now
+**2026-12-04: Phosh runs.** The phone boots the diagnostic initramfs, mounts a
+Debian root over NFS on the USB link and hands PID 1 over to systemd. Phosh
+renders on the panel through the Adreno 320 with GLES2, touch works, all four
+Krait cores run with frequency scaling, and the GPU scales between 27 and
+450 MHz. Not working yet: audio, battery and charge display, modem, Bluetooth,
+sensors, the camera, and eMMC DMA. See `docs/releases/m7-phosh-1.md` and the
+log in `docs/m7-worklog.md`.
+
+Earlier status, **2026-11-26: HTCdev unlock, TWRP recovery and adb are verified. Mainline now
 boots to the USB CDC ACM shell with a working Synaptics S3202 touchscreen. The
 bench records `ready=true`, UDC state `configured`, the M7 device-tree model,
 eMMC presence and the bound RMI4 driver. The port fixes the MSM IOMMU lookup,

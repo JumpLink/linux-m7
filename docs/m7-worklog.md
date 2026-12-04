@@ -2169,3 +2169,14 @@ The first start under systemd died once with unfsd's `euid/egid switching
 failed, aborting`, the only time in seven days of journal, while the phone
 reconnected its stale mount. The rootfs has no id outside the user
 namespace's mapping; the cause is open, the service covers it.
+
+### Release m7-phosh-1
+
+`tools/m7/release.sh` builds the published boot image from a clean tree,
+without Wi-Fi firmware, NVRAM or tools. The first build was wrong: the tree
+changed while the kernel compiled, so the kernel linked as `…-dirty` and the
+modules carried another release string, and `msm` never loaded (no
+`/dev/dri`). The build must not run while the tree changes; the second build
+matched (`7.1.0-g5251ae3cf221`, `dirty: false`), booted to systemd `running`
+with phoc, phosh and squeekboard, and was published as tag `m7-phosh-1` with
+`boot.img`, `SHA256SUMS` and the build manifest.

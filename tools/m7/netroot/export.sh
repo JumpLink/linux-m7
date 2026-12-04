@@ -6,7 +6,11 @@
 # request while the host never needs root. The USB link is configured through
 # NetworkManager, keyed on the gadget identity rather than on a device name.
 #
-# Usage: netroot/export.sh {populate|start|watch|stop|status}
+# With "install", a systemd user service serves the export and starts it again
+# after a crash or a reboot of this workstation; start, watch and stop then go
+# through that service.
+#
+# Usage: netroot/export.sh {populate|start|watch|stop|status|serve|install|uninstall}
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,6 +25,8 @@ connection=${M7_NETROOT_CONNECTION:-m7-usb}
 # The gadget keeps the descriptor identity of the kernel's g_serial so the
 # console tooling still finds it; the netdev therefore carries the same model.
 gadget_model=${M7_GADGET_MODEL:-Gadget_Serial_v2.4}
+unit=m7-netroot.service
+unit_file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit
 
 die() { echo "$*" >&2; exit 1; }
 
@@ -74,16 +80,32 @@ configure_netdev() {
 	echo "configured $dev as $host_ip/24"
 }
 
-start_unfsd() {
+prepare_exports() {
 	require_images
 	mkdir -p "$workdir"
 	chmod 0777 "$workdir"
 	printf '/export (rw,no_root_squash,insecure)\n' > "$workdir/exports"
-	podman rm -f m7-unfsd >/dev/null 2>&1 || true
-	podman run -d --name m7-unfsd --network=host \
+}
+
+# unfsd's own -d keeps it in the foreground, as the container's main process.
+run_unfsd() {
+	podman run -d --replace --name m7-unfsd --network=host "$@" \
 		-v "$volume:/export" -v "$workdir:/srv:z" \
 		"$unfs_image" unfsd -d -e /srv/exports -i /srv/unfsd.pid \
-		-n "$nfs_port" -m "$mount_port" -t -p -l "$host_ip" >/dev/null
+		-n "$nfs_port" -m "$mount_port" -t -p -l "$host_ip"
+}
+
+service_installed() {
+	systemctl --user is-enabled --quiet "$unit" 2>/dev/null
+}
+
+start_unfsd() {
+	if service_installed; then
+		systemctl --user restart "$unit"
+	else
+		prepare_exports
+		run_unfsd >/dev/null
+	fi
 	sleep 1
 	podman ps --filter name=m7-unfsd --format '{{.Status}}' | grep -q Up ||
 		die "unfsd did not stay up: $(podman logs m7-unfsd 2>&1 | tail -n 3)"
@@ -91,8 +113,66 @@ start_unfsd() {
 }
 
 stop() {
+	if service_installed; then
+		systemctl --user stop "$unit"
+	fi
 	podman rm -f m7-unfsd >/dev/null 2>&1 || true
 	echo stopped
+}
+
+# The service's main process. It waits for the phone as long as it takes,
+# because unfsd binds to the link's address and needs it to exist. The OOM
+# killer took the container down once (2026-12-04) and the phone froze on its
+# network root until someone noticed; systemd now starts it again.
+serve() {
+	local dev
+	until dev=$(netdev); do sleep 2; done
+	configure_netdev "$dev"
+	until ip -o -4 addr show dev "$dev" | grep -q " $host_ip/"; do sleep 1; done
+	prepare_exports
+	run_unfsd --rm --cgroups=split --sdnotify=conmon >/dev/null
+}
+
+install_service() {
+	require_images
+	mkdir -p "$(dirname "$unit_file")"
+	cat > "$unit_file" <<EOF
+[Unit]
+Description=HTC One M7 network root (unfsd on the USB link)
+Documentation=file://$(dirname "$(dirname "$(dirname "$here")")")/docs/m7-netroot.md
+
+[Service]
+Type=notify
+NotifyAccess=all
+Environment=M7_ROOTFS_VOLUME=$volume
+Environment=M7_ROOTFS_IMAGE=$image
+Environment=M7_UNFS_IMAGE=$unfs_image
+Environment=M7_NETROOT_DIR=$workdir
+Environment=M7_USB_HOST_IP=$host_ip
+Environment=M7_NFS_PORT=$nfs_port
+Environment=M7_NFS_MOUNT_PORT=$mount_port
+Environment=M7_NETROOT_CONNECTION=$connection
+Environment=M7_GADGET_MODEL=$gadget_model
+ExecStart=$here/export.sh serve
+ExecStop=/usr/bin/podman rm -f --ignore m7-unfsd
+Restart=always
+RestartSec=5
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=default.target
+EOF
+	systemctl --user daemon-reload
+	systemctl --user enable "$unit" >/dev/null
+	echo "installed $unit_file"
+	echo "enabled; it starts with your session (loginctl enable-linger to start at boot)"
+}
+
+uninstall_service() {
+	systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
+	rm -f "$unit_file"
+	systemctl --user daemon-reload
+	echo "removed $unit"
 }
 
 status() {
@@ -101,6 +181,7 @@ status() {
 	echo "netdev=${dev:-absent}"
 	echo "addr=$(ip -o -4 addr show ${dev:-lo} 2>/dev/null | sed -n 's/.*inet \([0-9.]*\/[0-9]*\).*/\1/p')"
 	podman ps --filter name=m7-unfsd --format 'unfsd={{.Status}}' || true
+	echo "service=$(systemctl --user is-active "$unit" 2>/dev/null || true)"
 	echo "listening=$(ss -lnt 2>/dev/null | grep -c ":$nfs_port\\b")"
 }
 
@@ -128,5 +209,8 @@ start)
 watch) watch ;;
 stop) stop ;;
 status) status ;;
-*) die "usage: $0 {populate|start|watch|stop|status}" ;;
+serve) serve ;;
+install) install_service ;;
+uninstall) uninstall_service ;;
+*) die "usage: $0 {populate|start|watch|stop|status|serve|install|uninstall}" ;;
 esac

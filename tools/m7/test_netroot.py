@@ -434,6 +434,28 @@ class NetrootExportTest(unittest.TestCase):
         self.assertIn("ID_MODEL=//p", EXPORT)
         self.assertIn("Gadget_Serial_v2.4", EXPORT)
 
+    def test_a_service_restarts_the_export(self):
+        # 2026-12-04: the OOM killer took m7-unfsd down, nothing started it
+        # again, and the phone hung on its network root for two hours.
+        self.assertIn("Restart=always", EXPORT)
+        self.assertIn("WantedBy=default.target", EXPORT)
+        self.assertIn("ExecStart=$here/export.sh serve", EXPORT)
+        self.assertIn("--sdnotify=conmon", EXPORT)
+        self.assertIn("Type=notify", EXPORT)
+
+    def test_serve_waits_for_the_address_unfsd_binds_to(self):
+        serve = EXPORT.split("serve() {")[1].split("\n}\n")[0]
+        self.assertLess(serve.index("configure_netdev"), serve.index("run_unfsd"))
+        self.assertIn('grep -q " $host_ip/"', serve)
+
+    def test_manual_start_and_stop_go_through_the_service(self):
+        # A second container next to the service's would replace it, and
+        # systemd would replace that one again.
+        start = EXPORT.split("start_unfsd() {")[1].split("\n}\n")[0]
+        stop = EXPORT.split("stop() {")[1].split("\n}\n")[0]
+        self.assertIn('systemctl --user restart "$unit"', start)
+        self.assertIn('systemctl --user stop "$unit"', stop)
+
     def test_volume_helpers_stay_inside_the_user_namespace(self):
         self.assertIn('podman run --rm -v "$volume:/rootfs"', ROOTFS_SH)
 

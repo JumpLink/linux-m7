@@ -41,11 +41,24 @@ The volume is derived data: `export.sh populate` rebuilds it from the image.
 ## Serve
 
 ```sh
-tools/m7/netroot/export.sh watch     # waits for the gadget, configures the link
-                                     # and starts unfsd; used around a boot
+tools/m7/netroot/export.sh install   # once: systemd user service m7-netroot
 tools/m7/netroot/export.sh status
+tools/m7/netroot/export.sh start     # restarts the service
 tools/m7/netroot/export.sh stop
 ```
+
+The service waits for the gadget, configures the link and runs unfsd in the
+foreground under `Restart=always`. It exists because on 2026-12-04 the host's
+OOM killer took the container down and the phone hung on its network root
+until someone noticed. It starts with the user session; `loginctl
+enable-linger` would start it at boot without a login. `uninstall` removes it,
+and without it `start`, `watch` and `stop` run the container directly as
+before.
+
+unfsd aborts with `euid/egid switching failed` when it cannot take on the uid
+or gid of a request. That happened once, while the phone reconnected a stale
+mount; every id in the rootfs lies inside the rootless user namespace, so the
+cause is still open. The service starts it again within five seconds.
 
 `watch` finds the network interface by the gadget's `ID_MODEL`, never by name,
 and creates the NetworkManager profile `m7-usb` with `10.7.0.1/24`. The NVIDIA

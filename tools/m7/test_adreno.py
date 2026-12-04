@@ -8,6 +8,8 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 A3XX_GPU = ROOT / "drivers/gpu/drm/msm/adreno/a3xx_gpu.c"
+MSM_GPU = ROOT / "drivers/gpu/drm/msm/msm_gpu.c"
+MSM_DEVFREQ = ROOT / "drivers/gpu/drm/msm/msm_gpu_devfreq.c"
 DTS = ROOT / "arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7ul.dts"
 DTSI = ROOT / "arch/arm/boot/dts/qcom/qcom-apq8064.dtsi"
 DEFCONFIG = ROOT / "arch/arm/configs/m7_defconfig"
@@ -44,6 +46,17 @@ class A3xxDevfreqTest(unittest.TestCase):
         config = DEFCONFIG.read_text().splitlines()
         self.assertIn("CONFIG_PM_DEVFREQ=y", config)
         self.assertIn("CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y", config)
+
+    def test_busy_counter_is_rebased_after_hw_init(self):
+        # Probe 158: resume sampled RBBM_PERFCTR_RBBM_1, then hw_init's soft
+        # reset cleared it, and the next sample wrapped into the
+        # WARN_ON(busy_time > ~0LU) on 32-bit.
+        hw_init = function_body(MSM_GPU.read_text(), r"int msm_gpu_hw_init")
+        rebase = function_body(MSM_DEVFREQ.read_text(), r"void msm_devfreq_hw_init")
+
+        self.assertLess(hw_init.index("gpu->funcs->hw_init(gpu)"),
+                        hw_init.index("msm_devfreq_hw_init(gpu);"))
+        self.assertIn("df->busy_cycles = gpu->funcs->gpu_busy(gpu, &sample_rate);", rebase)
 
     def test_opp_table_has_the_downstream_levels(self):
         source = DTSI.read_text() + DTS.read_text()

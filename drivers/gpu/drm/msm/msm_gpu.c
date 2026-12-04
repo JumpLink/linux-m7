@@ -168,8 +168,10 @@ int msm_gpu_hw_init(struct msm_gpu *gpu)
 
 	disable_irq(gpu->irq);
 	ret = gpu->funcs->hw_init(gpu);
-	if (!ret)
+	if (!ret) {
 		gpu->needs_hw_init = false;
+		msm_devfreq_hw_init(gpu);
+	}
 	enable_irq(gpu->irq);
 
 	return ret;

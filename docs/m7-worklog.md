@@ -2151,3 +2151,21 @@ test renders nothing. As uid 1000, `org.gnome.ScreenSaver.SetActive false`
 unlocks, and setting `org.gnome.Mutter.DisplayConfig.PowerSaveMode` to 0
 turns the panel back on. Register reads through `/dev/mem` are only safe
 while `power/runtime_status` is `active`.
+
+### The network root restarts itself
+
+On 2026-12-04 the host ran out of memory and its OOM killer stopped the
+`m7-unfsd` container; twenty minutes later the host rebooted. The phone
+stayed up, but every process waited on `nfs: server 10.7.0.1 not
+responding` and the panel stayed black until the export was started by hand.
+
+`export.sh install` now writes the systemd user service `m7-netroot`. It waits
+for the gadget, gives the link `10.7.0.1/24`, and runs unfsd in the
+foreground with `Restart=always`; `start` and `stop` go through it. Test:
+`podman kill -s KILL m7-unfsd` — the service brought the export back within
+seconds, and `check.py` answered `netroot-export-ok` again.
+
+The first start under systemd died once with unfsd's `euid/egid switching
+failed, aborting`, the only time in seven days of journal, while the phone
+reconnected its stale mount. The rootfs has no id outside the user
+namespace's mapping; the cause is open, the service covers it.

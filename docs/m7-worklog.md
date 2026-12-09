@@ -2180,3 +2180,52 @@ modules carried another release string, and `msm` never loaded (no
 matched (`7.1.0-g5251ae3cf221`, `dirty: false`), booted to systemd `running`
 with phoc, phosh and squeekboard, and was published as tag `m7-phosh-1` with
 `boot.img`, `SHA256SUMS` and the build manifest.
+
+### 2026-12-09: An image prune, the USB console and the battery
+
+A `podman image prune` at 21:48 removed `localhost/m7-rootfs:*` and the
+kernel builder. The export no longer needs the rootfs image: the volume is
+served by the unfs3 image, and `rootfs.sh` edits it with that image and
+`podman unshare` (`869683bb9`). `tools/m7/Containerfile.builder` rebuilds the
+builder (GCC 16.2.1).
+
+After that boot the getty on `ttyGS0` never started: `getty.target` asked for
+it once, the journal only says `Expecting device dev-ttyGS0.device`, and
+`m7_console` timed out until `systemctl start serial-getty@ttyGS0` over SSH.
+A udev rule now wants the getty whenever the port appears (`82ffac835`).
+
+Battery. The M7 charges through the PM8921 itself; the SMB349 in the HTC board
+file is disabled in HTC's defconfig. Mainline has no driver for the PM8921
+charger or its coulomb counter, so the first step is the XOADC:
+
+- With `CONFIG_QCOM_PM8XXX_XOADC` every channel read the same code, ~49630.
+  `pm8xxx_chan_info.amux_ip_rsv` is never assigned, so every conversion used
+  RSV0 (XO_IN). Upstream master has the same bug (`dc1e4fcd5`); a candidate
+  for a patch Pascal sends himself.
+- Then the 0.625 V reference read 62151: a 15-bit code below zero, which HTC's
+  driver sign-extends. The absolute slope came out negative. Codes now carry a
+  0x4000 bias (`2116e92fa`).
+- Processed voltages were microvolts; iio-hwmon and adc-battery expect
+  millivolts (`3d861b09b`).
+
+Result on the bench, on USB: VBAT 3738 mV, VPH_PWR 3741 mV, USB_VBUS 4654 mV,
+references 625.0 and 1249.9 mV, battery and die 26–27 °C. Batt-ID reads
+136 mV, HTC's range for cell id 2; the DTS carries the id 1 tables, which HTC
+also uses for unknown cells and which differ from id 2 by at most 33 mV at
+20 °C.
+
+`generic-adc-battery` now estimates the capacity from the OCV tables of the
+monitored battery (`017d15f57`). The DTS describes the BJ83100 cell (2300 mAh,
+3.2–4.34 V, seven OCV tables from `board-m7.c`), `CABLE_IN_N` on PM8921 GPIO 32
+as a `gpio-charger`, and the `fuel-gauge` on VBAT (`7b90b23ef`). upower
+reports `charging`, 26 %, the charger `online`.
+
+Phosh drew every status icon as a missing image: Adwaita 48 has only SVG
+symbolic icons and the rootfs lacked gdk-pixbuf's SVG loader
+(`librsvg2-common`). Installed by `dpkg -i` into the volume and added to the
+Containerfile (`25bfbceca`); the lock screen now shows the charging battery.
+
+Open: the estimate reads the loaded terminal voltage, not the OCV; the charger
+state machine (CHG_CNTRL registers, termination, temperature limits) is still
+HBOOT's; batt_therm, CHG_TEMP and MUXOFF report temperatures without the right
+scaling.

@@ -45,6 +45,10 @@ class AdcBatteryCapacityTest(unittest.TestCase):
     def test_capacity_needs_a_voltage_channel(self):
         self.assertIn("if (adc_bat->channel[GAB_VOLTAGE]) {", GAB)
 
+    def test_temperature_is_in_tenths_of_a_degree(self):
+        # IIO reports millicelsius; scaled like a voltage it read 26 kC.
+        self.assertIn("if (channel == GAB_TEMP)\n\t\t*result /= 100;", GAB)
+
 
 class M7BatteryNodesTest(unittest.TestCase):
     def test_the_drivers_are_built_in(self):

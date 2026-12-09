@@ -57,8 +57,13 @@ class M7BatteryNodesTest(unittest.TestCase):
 
     def test_the_fuel_gauge_reads_vbat(self):
         self.assertIn('compatible = "adc-battery";', DTS)
-        self.assertIn("io-channels = <&pm8921_xoadc 0x00 0x01>;", DTS)
+        self.assertIn("io-channels = <&pm8921_xoadc 0x00 0x01>,", DTS)
         self.assertIn("monitored-battery = <&battery>;", DTS)
+
+    def test_the_fuel_gauge_reads_batt_therm(self):
+        # XOADC channel 8 read a plausible 26-27 °C on the bench.
+        self.assertIn('io-channel-names = "voltage", "temperature";', DTS)
+        self.assertIn("<&pm8921_xoadc 0x00 0x08>;", DTS)
 
     def test_the_cable_is_pm8921_gpio_32_active_low(self):
         # CABLE_IN_N = PMGPIO(32) in the HTC board header.

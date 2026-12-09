@@ -104,8 +104,9 @@
 	 */
 	fuel-gauge {
 		compatible = "adc-battery";
-		io-channels = <&pm8921_xoadc 0x00 0x01>;
-		io-channel-names = "voltage";
+		io-channels = <&pm8921_xoadc 0x00 0x01>,
+			      <&pm8921_xoadc 0x00 0x08>;
+		io-channel-names = "voltage", "temperature";
 		monitored-battery = <&battery>;
 		power-supplies = <&usb_charger>;
 	};

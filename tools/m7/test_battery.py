@@ -8,6 +8,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEFCONFIG = (ROOT / "arch/arm/configs/m7_defconfig").read_text()
 GAB = (ROOT / "drivers/power/supply/generic-adc-battery.c").read_text()
+DTS = (ROOT / "arch/arm/boot/dts/qcom/qcom-apq8064-htc-m7ul.dts").read_text()
 XOADC = (ROOT / "drivers/iio/adc/qcom-pm8xxx-xoadc.c").read_text()
 
 
@@ -43,6 +44,27 @@ class AdcBatteryCapacityTest(unittest.TestCase):
 
     def test_capacity_needs_a_voltage_channel(self):
         self.assertIn("if (adc_bat->channel[GAB_VOLTAGE]) {", GAB)
+
+
+class M7BatteryNodesTest(unittest.TestCase):
+    def test_the_drivers_are_built_in(self):
+        self.assertIn("CONFIG_GENERIC_ADC_BATTERY=y\n", DEFCONFIG)
+        self.assertIn("CONFIG_CHARGER_GPIO=y\n", DEFCONFIG)
+
+    def test_the_fuel_gauge_reads_vbat(self):
+        self.assertIn('compatible = "adc-battery";', DTS)
+        self.assertIn("io-channels = <&pm8921_xoadc 0x00 0x01>;", DTS)
+        self.assertIn("monitored-battery = <&battery>;", DTS)
+
+    def test_the_cable_is_pm8921_gpio_32_active_low(self):
+        # CABLE_IN_N = PMGPIO(32) in the HTC board header.
+        self.assertIn("gpios = <&pm8921_gpio 32 GPIO_ACTIVE_LOW>;", DTS)
+
+    def test_one_ocv_table_per_temperature(self):
+        self.assertIn("ocv-capacity-celsius = <(-20) (-10) 0 10 20 30 40>;", DTS)
+        for i in range(7):
+            self.assertIn(f"ocv-capacity-table-{i} = ", DTS)
+        self.assertNotIn("ocv-capacity-table-7", DTS)
 
 
 if __name__ == "__main__":

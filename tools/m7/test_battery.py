@@ -30,6 +30,10 @@ class XoadcInputSelectionTest(unittest.TestCase):
         self.assertIn("#define XOADC_CODE_BIAS\t\t\t\t0x4000", XOADC)
         self.assertIn("((msb << 8) | lsb) + XOADC_CODE_BIAS;", XOADC)
 
+    def test_processed_voltages_are_millivolts(self):
+        # iio-hwmon and adc-battery read in_voltage*_input as millivolts.
+        self.assertIn("*val2 = 1000;\n\t\t\treturn IIO_VAL_FRACTIONAL;", XOADC)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -683,6 +683,12 @@ static int pm8xxx_read_raw(struct iio_dev *indio_dev,
 		if (ret)
 			return ret;
 
+		/* The scaling yields microvolts, the IIO ABI wants millivolts */
+		if (chan->type == IIO_VOLTAGE) {
+			*val2 = 1000;
+			return IIO_VAL_FRACTIONAL;
+		}
+
 		return IIO_VAL_INT;
 	case IIO_CHAN_INFO_RAW:
 		ch = pm8xxx_get_channel(adc, chan->address);

@@ -476,6 +476,14 @@ class NetrootConsoleTest(unittest.TestCase):
         self.assertIn("115200 $TERM\\nRestart=always", rootfs)
 
 
+class NetrootIconTest(unittest.TestCase):
+    def test_gdk_pixbuf_can_load_the_svg_icons(self):
+        # Adwaita ships only SVG symbolic icons; without the loader Phosh
+        # drew every status icon as a missing image (2026-12-09).
+        rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
+        self.assertIn("librsvg2-common", rootfs)
+
+
 class NetrootCheckTest(unittest.TestCase):
     def test_check_uses_the_same_defaults_as_the_export(self):
         check = (ROOT / "tools/m7/netroot/check.py").read_text()

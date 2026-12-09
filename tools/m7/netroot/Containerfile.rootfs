@@ -19,7 +19,8 @@ RUN apt-get update -qq \
       gnome-session-bin gnome-session-common gnome-settings-daemon \
       phosh-mobile-tweaks kbd \
       pipewire wireplumber \
-      fonts-dejavu-core adwaita-icon-theme xkb-data gnome-themes-extra \
+      fonts-dejavu-core adwaita-icon-theme librsvg2-common xkb-data \
+      gnome-themes-extra \
       alsa-utils \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 

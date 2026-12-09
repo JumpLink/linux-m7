@@ -483,6 +483,12 @@ class NetrootIconTest(unittest.TestCase):
         rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
         self.assertIn("librsvg2-common", rootfs)
 
+    def test_polkit_lets_phosh_claim_the_accelerometer(self):
+        # iio-sensor-proxy asks polkit before a client may claim a sensor;
+        # without polkitd, Phosh's autorotation got AccessDenied.
+        rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
+        self.assertIn(" polkitd ", rootfs)
+
 
 class NetrootCheckTest(unittest.TestCase):
     def test_check_uses_the_same_defaults_as_the_export(self):

@@ -15,7 +15,7 @@ RUN apt-get update -qq \
       busybox-static \
       libdrm-tests mesa-utils libgl1-mesa-dri libegl1 libgles2 libgbm1 \
       libinput-tools evtest weston \
-      phosh phoc squeekboard upower feedbackd iio-sensor-proxy \
+      phosh phoc squeekboard upower feedbackd iio-sensor-proxy polkitd \
       gnome-session-bin gnome-session-common gnome-settings-daemon \
       phosh-mobile-tweaks kbd \
       pipewire wireplumber \

@@ -405,6 +405,11 @@ static int tfa989x_i2c_probe(struct i2c_client *i2c)
 
 static const struct of_device_id tfa989x_of_match[] = {
 	{ .compatible = "nxp,tfa9890", .data = &tfa9890_rev },
+	/*
+	 * TFA9887 reports the TFA9895 revision (0x12) and NXP's tfa9887 init
+	 * writes the same sequence, plus the reset value of I2S_SEL_REG.
+	 */
+	{ .compatible = "nxp,tfa9887", .data = &tfa9895_rev },
 	{ .compatible = "nxp,tfa9895", .data = &tfa9895_rev },
 	{ .compatible = "nxp,tfa9897", .data = &tfa9897_rev },
 	{ }

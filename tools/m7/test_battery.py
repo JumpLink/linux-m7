@@ -7,6 +7,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEFCONFIG = (ROOT / "arch/arm/configs/m7_defconfig").read_text()
+XOADC = (ROOT / "drivers/iio/adc/qcom-pm8xxx-xoadc.c").read_text()
 
 
 class BatteryConfigTest(unittest.TestCase):
@@ -16,6 +17,13 @@ class BatteryConfigTest(unittest.TestCase):
 
     def test_the_adc_channels_show_up_as_hwmon(self):
         self.assertIn("CONFIG_SENSORS_IIO_HWMON=y\n", DEFCONFIG)
+
+
+class XoadcInputSelectionTest(unittest.TestCase):
+    def test_each_channel_keeps_its_input_selection(self):
+        # Without it every PM8921 channel read XO_IN: all codes were ~49630.
+        self.assertIn("ch->amux_ip_rsv = hwchan->amux_ip_rsv;", XOADC)
+        self.assertIn("ch->amux_ip_rsv = rsv;", XOADC)
 
 
 if __name__ == "__main__":

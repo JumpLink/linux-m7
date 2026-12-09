@@ -4,6 +4,7 @@
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/mfd/qcom-rpm.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/sound/qcom,lpass.h>
 #include <dt-bindings/thermal/thermal.h>
 
 #include "qcom-apq8064-v2.0.dtsi"
@@ -17,6 +18,27 @@
 
 	aliases {
 		serial0 = &gsbi7_serial;
+	};
+
+	/*
+	 * Speaker only: the TFA9887 pair runs with its DSP bypassed, so there
+	 * is no speaker protection and no hardware volume control.
+	 */
+	sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "HTC One M7";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <256>;
+		simple-audio-card,bitclock-master = <&mi2s_cpu>;
+		simple-audio-card,frame-master = <&mi2s_cpu>;
+
+		mi2s_cpu: simple-audio-card,cpu {
+			sound-dai = <&lpass_cpu MI2S_PRIMARY>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&speaker_amp_left>, <&speaker_amp_right>;
+		};
 	};
 
 	/* HTC BJ83100 cell, data from the HTC board file (battery id 1) */
@@ -398,6 +420,12 @@
 	status = "okay";
 };
 
+&lpass_cpu {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mi2s_rx_pins>;
+	status = "okay";
+};
+
 &gsbi1 {
 	qcom,mode = <GSBI_PROT_I2C>;
 	status = "okay";
@@ -407,6 +435,22 @@
 &gsbi1_i2c {
 	clock-frequency = <400000>;
 	status = "okay";
+
+	/* HTC's TFA9887 takes the left I2S slot */
+	speaker_amp_left: audio-codec@34 {
+		compatible = "nxp,tfa9887";
+		reg = <0x34>;
+		sound-name-prefix = "Left";
+		#sound-dai-cells = <0>;
+	};
+
+	/* HTC's TFA9887L takes the right I2S slot */
+	speaker_amp_right: audio-codec@35 {
+		compatible = "nxp,tfa9887";
+		reg = <0x35>;
+		sound-name-prefix = "Right";
+		#sound-dai-cells = <0>;
+	};
 };
 
 &gsbi2 {
@@ -502,6 +546,14 @@
 			drive-strength = <2>;
 			output-high;
 		};
+	};
+
+	/* MI2S RX to the speaker amplifiers: WS, SCLK, DOUT0 */
+	mi2s_rx_pins: mi2s-rx-state {
+		pins = "gpio27", "gpio28", "gpio32";
+		function = "mi2s";
+		drive-strength = <6>;
+		bias-disable;
 	};
 
 	panel_backlight_pin: panel-backlight-state {

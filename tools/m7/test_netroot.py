@@ -469,6 +469,13 @@ class NetrootExportTest(unittest.TestCase):
         self.assertNotIn("m7-rootfs", ROOTFS_SH)
 
 
+class NetrootConsoleTest(unittest.TestCase):
+    def test_udev_starts_the_usb_console_whenever_it_appears(self):
+        rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
+        self.assertIn('ENV{SYSTEMD_WANTS}+="serial-getty@ttyGS0.service"', rootfs)
+        self.assertIn("115200 $TERM\\nRestart=always", rootfs)
+
+
 class NetrootCheckTest(unittest.TestCase):
     def test_check_uses_the_same_defaults_as_the_export(self):
         check = (ROOT / "tools/m7/netroot/check.py").read_text()

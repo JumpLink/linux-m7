@@ -46,9 +46,16 @@ RUN rm -f /etc/machine-id /var/lib/dbus/machine-id \
 # bring-up system, not a multiuser deployment.
 RUN printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear %%I $TERM\n' \
       > /etc/systemd/system/getty@tty1.service.d/autologin.conf \
- && printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear -L ttyGS0 115200 $TERM\n' \
+ && printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin root --noclear -L ttyGS0 115200 $TERM\nRestart=always\n' \
       > /etc/systemd/system/serial-getty@ttyGS0.service.d/autologin.conf \
  && printf 'tty1\ntty0\nttyGS0\nconsole\n' > /etc/securetty
+
+# getty.target asks for the USB console once; when ttyGS0 shows up later than
+# its device job allows, the getty is never started and the bench loses its
+# shell (2026-12-09). udev asks again whenever the port appears.
+RUN printf '%s\n' \
+      'SUBSYSTEM=="tty", KERNEL=="ttyGS0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="serial-getty@ttyGS0.service"' \
+      > /etc/udev/rules.d/90-m7-ttygs0-getty.rules
 
 # HBOOT leaves the Qualcomm apps watchdog armed. PID 1 in the initramfs fed it
 # before switch_root; after that a unit has to keep doing it. It is pulled in by

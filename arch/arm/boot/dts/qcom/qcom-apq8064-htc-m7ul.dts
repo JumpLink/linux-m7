@@ -406,6 +406,32 @@
 &gsbi2_i2c {
 	clock-frequency = <400000>;
 	status = "okay";
+
+	/*
+	 * HTC's "gy_type 2" motion sensors. The chip ids were read on the
+	 * bench: BMA250E 0xf9, AK8963 0x48, an L3GD20 compatible gyro 0xd4.
+	 * The CM3629 light and proximity sensor at 0x60 does not answer
+	 * while its supply is off and has no mainline driver.
+	 */
+	accelerometer@18 {
+		compatible = "bosch,bma250e";
+		reg = <0x18>;
+		interrupts-extended = <&tlmm_pinmux 65 IRQ_TYPE_EDGE_RISING>;
+	};
+
+	magnetometer@d {
+		compatible = "asahi-kasei,ak8963";
+		reg = <0x0d>;
+	};
+
+	gyroscope@68 {
+		compatible = "st,l3gd20-gyro";
+		reg = <0x68>;
+		/* axis_map 1 0 2 and negate_z from the HTC board file */
+		mount-matrix = "0", "1", "0",
+			       "1", "0", "0",
+			       "0", "0", "-1";
+	};
 };
 
 &gsbi3 {

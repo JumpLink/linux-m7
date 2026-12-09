@@ -120,6 +120,15 @@
 #define ADC_ARB_USRP_DATA1			0x19C
 
 /*
+ * The conversion result is a 15-bit code with headroom on both sides:
+ * codes from 1.5 times full scale up wrap around from below zero (the
+ * vendor driver sign-extends them). The 0.625V reference already reads
+ * below zero on the PM8921. Shifting every code by this bias keeps the
+ * scale monotonic in a u16, and the calibration only uses differences.
+ */
+#define XOADC_CODE_BIAS				0x4000
+
+/*
  * Physical channels which MUST exist on all PM variants in order to provide
  * proper reference points for calibration.
  *
@@ -551,7 +560,7 @@ static int pm8xxx_read_channel_rsv(struct pm8xxx_xoadc *adc,
 	if (ret)
 		goto unlock;
 	msb = val;
-	*adc_code = (msb << 8) | lsb;
+	*adc_code = ((msb << 8) | lsb) + XOADC_CODE_BIAS;
 
 	/* Turn off the ADC by setting the arbiter to 0 twice */
 	ret = regmap_write(adc->map, ADC_ARB_USRP_CNTRL, 0);
@@ -686,7 +695,7 @@ static int pm8xxx_read_raw(struct iio_dev *indio_dev,
 		if (ret)
 			return ret;
 
-		*val = (int)adc_code;
+		*val = (int)adc_code - XOADC_CODE_BIAS;
 		return IIO_VAL_INT;
 	default:
 		return -EINVAL;

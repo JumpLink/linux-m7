@@ -25,6 +25,11 @@ class XoadcInputSelectionTest(unittest.TestCase):
         self.assertIn("ch->amux_ip_rsv = hwchan->amux_ip_rsv;", XOADC)
         self.assertIn("ch->amux_ip_rsv = rsv;", XOADC)
 
+    def test_codes_below_zero_stay_below_zero(self):
+        # 0.625V read 62151 = -3385: the calibration slope came out negative.
+        self.assertIn("#define XOADC_CODE_BIAS\t\t\t\t0x4000", XOADC)
+        self.assertIn("((msb << 8) | lsb) + XOADC_CODE_BIAS;", XOADC)
+
 
 if __name__ == "__main__":
     unittest.main()

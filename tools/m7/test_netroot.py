@@ -458,6 +458,15 @@ class NetrootExportTest(unittest.TestCase):
 
     def test_volume_helpers_stay_inside_the_user_namespace(self):
         self.assertIn('podman run --rm -v "$volume:/rootfs"', ROOTFS_SH)
+        self.assertIn("podman unshare sh -c", ROOTFS_SH)
+
+    def test_serving_does_not_need_the_rootfs_image(self):
+        # An image prune on 2026-12-09 removed the rootfs image while the
+        # volume still held the root; the export must keep serving it.
+        serve = EXPORT.split("prepare_exports() {")[1].split("\n}\n")[0]
+        self.assertIn("require_unfs_image", serve)
+        self.assertNotIn('"$image"', EXPORT.split("populate() {")[0])
+        self.assertNotIn("m7-rootfs", ROOTFS_SH)
 
 
 class NetrootCheckTest(unittest.TestCase):

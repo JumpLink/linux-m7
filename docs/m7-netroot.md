@@ -38,6 +38,11 @@ tools/m7/netroot/rootfs.sh put ./file /etc/file
 
 The volume is derived data: `export.sh populate` rebuilds it from the image.
 
+Once populated, the volume no longer needs the rootfs image: serving needs only
+the unfs3 image, and `rootfs.sh` edits the volume with that image and with
+`podman unshare` on the host (`depmod`). An image prune therefore costs a
+rebuild only when the volume has to be populated again.
+
 ## Serve
 
 ```sh

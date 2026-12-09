@@ -11,7 +11,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 volume=${M7_ROOTFS_VOLUME:-m7root}
-image=${M7_ROOTFS_IMAGE:-localhost/m7-rootfs:probe132}
+# Any image with sh, tar and cp edits the volume. The unfs3 image is the one
+# the export needs anyway; the ARM rootfs image may be gone once the volume
+# holds the root, and depmod runs on the host.
+image=${M7_TOOL_IMAGE:-${M7_UNFS_IMAGE:-localhost/m7-unfs3:local}}
 
 die() { echo "$*" >&2; exit 1; }
 
@@ -47,14 +50,15 @@ modules)
 		die "expected exactly one kernel release under $base"
 	release=$(basename "${releases[0]}")
 	tar -C "$base" --exclude="$release/build" --exclude="$release/source" -cf - "$release" |
-		podman run --rm -i -v "$volume:/rootfs" "$image" sh -c '
+		podman unshare sh -c '
 			set -e
-			rm -rf "/rootfs/usr/lib/modules/$1"
-			mkdir -p /rootfs/usr/lib/modules
-			tar -C /rootfs/usr/lib/modules --no-same-owner -xf -
-			depmod -b /rootfs "$1"
-			echo "installed $(find "/rootfs/usr/lib/modules/$1" -name "*.ko*" | wc -l) modules for $1"
-		' sh "$release"
+			rootfs=$(podman volume inspect "$1" --format "{{.Mountpoint}}")
+			rm -rf "$rootfs/usr/lib/modules/$2"
+			mkdir -p "$rootfs/usr/lib/modules"
+			tar -C "$rootfs/usr/lib/modules" --no-same-owner -xf -
+			depmod -b "$rootfs" "$2"
+			echo "installed $(find "$rootfs/usr/lib/modules/$2" -name "*.ko*" | wc -l) modules for $2"
+		' sh "$volume" "$release"
 	;;
 firmware)
 	# Adds to /usr/lib/firmware; holds device files such as the WLAN NVRAM,

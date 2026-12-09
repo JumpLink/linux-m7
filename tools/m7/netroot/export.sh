@@ -30,13 +30,15 @@ unit_file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit
 
 die() { echo "$*" >&2; exit 1; }
 
-require_images() {
-	podman image exists "$image" || die "missing rootfs image $image (build tools/m7/netroot/Containerfile.rootfs)"
+# Serving needs only unfsd: the root lives in the volume, and the rootfs image
+# is needed again only to populate an empty one.
+require_unfs_image() {
 	podman image exists "$unfs_image" || die "missing unfs3 image $unfs_image (build tools/m7/netroot/Containerfile.unfs3)"
 }
 
 populate() {
-	require_images
+	require_unfs_image
+	podman image exists "$image" || die "missing rootfs image $image (build tools/m7/netroot/Containerfile.rootfs)"
 	if [ "$(podman volume inspect "$volume" --format '{{.Mountpoint}}' 2>/dev/null | wc -l)" -eq 0 ]; then
 		podman volume create "$volume" >/dev/null
 	fi
@@ -81,7 +83,7 @@ configure_netdev() {
 }
 
 prepare_exports() {
-	require_images
+	require_unfs_image
 	mkdir -p "$workdir"
 	chmod 0777 "$workdir"
 	printf '/export (rw,no_root_squash,insecure)\n' > "$workdir/exports"
@@ -134,7 +136,7 @@ serve() {
 }
 
 install_service() {
-	require_images
+	require_unfs_image
 	mkdir -p "$(dirname "$unit_file")"
 	cat > "$unit_file" <<EOF
 [Unit]

@@ -66,6 +66,11 @@ static const enum power_supply_property gab_props[] = {
 	POWER_SUPPLY_PROP_STATUS,
 };
 
+/* Only with a voltage channel, estimated from the monitored battery */
+static const enum power_supply_property gab_capacity_props[] = {
+	POWER_SUPPLY_PROP_CAPACITY,
+};
+
 /*
  * This properties are set based on the received platform data and this
  * should correspond one-to-one with enum chan_type.
@@ -98,6 +103,37 @@ static int gab_read_channel(struct gab *adc_bat, enum gab_chan_type channel,
 	return ret;
 }
 
+/*
+ * Without a coulomb counter the only estimate is the open circuit voltage
+ * table of the battery. The terminal voltage is not the OCV under load or
+ * while charging, so the result is a rough estimate.
+ */
+static int gab_get_capacity(struct power_supply *psy, int *capacity)
+{
+	struct power_supply_battery_info *info = psy->battery_info;
+	struct gab *adc_bat = to_generic_bat(psy);
+	int temp = 25;
+	int ret, uv;
+
+	if (!info)
+		return -ENODATA;
+
+	ret = gab_read_channel(adc_bat, GAB_VOLTAGE, &uv);
+	if (ret < 0)
+		return ret;
+
+	if (adc_bat->channel[GAB_TEMP] &&
+	    !iio_read_channel_processed(adc_bat->channel[GAB_TEMP], &temp))
+		temp /= 1000;
+
+	ret = power_supply_batinfo_ocv2cap(info, uv, temp);
+	if (ret < 0)
+		return -ENODATA;
+
+	*capacity = ret;
+	return 0;
+}
+
 static int gab_get_property(struct power_supply *psy,
 		enum power_supply_property psp, union power_supply_propval *val)
 {
@@ -109,6 +145,8 @@ static int gab_get_property(struct power_supply *psy,
 		return 0;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		return gab_read_channel(adc_bat, GAB_VOLTAGE, &val->intval);
+	case POWER_SUPPLY_PROP_CAPACITY:
+		return gab_get_capacity(psy, &val->intval);
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
 		return gab_read_channel(adc_bat, GAB_CURRENT, &val->intval);
 	case POWER_SUPPLY_PROP_POWER_NOW:
@@ -183,6 +221,7 @@ static int gab_probe(struct platform_device *pdev)
 	 */
 	properties = devm_kcalloc(&pdev->dev,
 				  ARRAY_SIZE(gab_props) +
+				  ARRAY_SIZE(gab_capacity_props) +
 				  ARRAY_SIZE(gab_chan_name),
 				  sizeof(*properties),
 				  GFP_KERNEL);
@@ -219,6 +258,12 @@ static int gab_probe(struct platform_device *pdev)
 	/* none of the channels are supported so let's bail out */
 	if (!any)
 		return dev_err_probe(&pdev->dev, -ENODEV, "Failed to get any ADC channel\n");
+
+	if (adc_bat->channel[GAB_VOLTAGE]) {
+		memcpy(&properties[index], gab_capacity_props,
+		       sizeof(gab_capacity_props));
+		index += ARRAY_SIZE(gab_capacity_props);
+	}
 
 	/*
 	 * Total number of properties is equal to static properties

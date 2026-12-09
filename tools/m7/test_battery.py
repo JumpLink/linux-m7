@@ -7,6 +7,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEFCONFIG = (ROOT / "arch/arm/configs/m7_defconfig").read_text()
+GAB = (ROOT / "drivers/power/supply/generic-adc-battery.c").read_text()
 XOADC = (ROOT / "drivers/iio/adc/qcom-pm8xxx-xoadc.c").read_text()
 
 
@@ -33,6 +34,15 @@ class XoadcInputSelectionTest(unittest.TestCase):
     def test_processed_voltages_are_millivolts(self):
         # iio-hwmon and adc-battery read in_voltage*_input as millivolts.
         self.assertIn("*val2 = 1000;\n\t\t\treturn IIO_VAL_FRACTIONAL;", XOADC)
+
+
+class AdcBatteryCapacityTest(unittest.TestCase):
+    def test_capacity_comes_from_the_ocv_table(self):
+        self.assertIn("power_supply_batinfo_ocv2cap(info, uv, temp)", GAB)
+        self.assertIn("case POWER_SUPPLY_PROP_CAPACITY:", GAB)
+
+    def test_capacity_needs_a_voltage_channel(self):
+        self.assertIn("if (adc_bat->channel[GAB_VOLTAGE]) {", GAB)
 
 
 if __name__ == "__main__":

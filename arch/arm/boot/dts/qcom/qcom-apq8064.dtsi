@@ -756,6 +756,20 @@
 				      "pcm_codec_clk";
 		};
 
+		lpass_cpu: audio-controller@28100000 {
+			compatible = "qcom,apq8064-lpass-cpu";
+			reg = <0x28100000 0x10000>;
+			reg-names = "lpass-lpaif";
+			interrupts = <GIC_SPI 85 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "lpass-irq-lpaif";
+			clocks = <&lcc MI2S_OSR_CLK>,
+				 <&lcc MI2S_BIT_CLK>;
+			clock-names = "mi2s-osr-clk",
+				      "mi2s-bit-clk";
+			#sound-dai-cells = <1>;
+			status = "disabled";
+		};
+
 		mmcc: clock-controller@4000000 {
 			compatible = "qcom,mmcc-apq8064";
 			reg = <0x4000000 0x1000>;

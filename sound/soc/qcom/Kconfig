@@ -29,6 +29,16 @@ config SND_SOC_LPASS_IPQ806X
 	select SND_SOC_LPASS_CPU
 	select SND_SOC_LPASS_PLATFORM
 
+config SND_SOC_LPASS_APQ8064
+	tristate "SoC I2S support for the APQ8064 MI2S port"
+	select SND_SOC_LPASS_CPU
+	select SND_SOC_LPASS_PLATFORM
+	help
+	  Say Y or M to drive the MI2S port of the APQ8064 low power audio
+	  subsystem directly from the application processor, without the
+	  ADSP. Combine it with a generic sound card such as
+	  simple-audio-card for amplifiers that attach to MI2S.
+
 config SND_SOC_LPASS_APQ8016
 	tristate
 	select SND_SOC_LPASS_CPU

@@ -398,6 +398,17 @@
 	status = "okay";
 };
 
+&gsbi1 {
+	qcom,mode = <GSBI_PROT_I2C>;
+	status = "okay";
+};
+
+/* AUD_I2C: the two TFA9887 speaker amplifiers at 0x34 and 0x35 */
+&gsbi1_i2c {
+	clock-frequency = <400000>;
+	status = "okay";
+};
+
 &gsbi2 {
 	qcom,mode = <GSBI_PROT_I2C>;
 	status = "okay";

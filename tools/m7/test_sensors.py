@@ -31,5 +31,12 @@ class MotionSensorTest(unittest.TestCase):
         self.assertIn('mount-matrix = "0", "1", "0",\n\t\t\t       "1", "0", "0",\n\t\t\t       "0", "0", "-1";', DTS)
 
 
+class AudioI2cTest(unittest.TestCase):
+    def test_gsbi1_carries_the_speaker_amplifiers(self):
+        # AUD_I2C_SDA/SCL are GPIO 20/21, GSBI1 at 400 kHz like HTC's pdata.
+        self.assertIn("&gsbi1 {\n\tqcom,mode = <GSBI_PROT_I2C>;", DTS)
+        self.assertIn("&gsbi1_i2c {\n\tclock-frequency = <400000>;", DTS)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2227,5 +2227,5 @@ Containerfile (`25bfbceca`); the lock screen now shows the charging battery.
 
 Open: the estimate reads the loaded terminal voltage, not the OCV; the charger
 state machine (CHG_CNTRL registers, termination, temperature limits) is still
-HBOOT's; batt_therm, CHG_TEMP and MUXOFF report temperatures without the right
-scaling.
+HBOOT's; CHG_TEMP (609 °C) and MUXOFF (125 °C) lack the right scaling, while
+batt_therm reads a plausible 26 °C but is not yet wired to the fuel gauge.

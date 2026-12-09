@@ -21,6 +21,7 @@ properties:
     enum:
       - qcom,lpass-cpu
       - qcom,apq8016-lpass-cpu
+      - qcom,apq8064-lpass-cpu
       - qcom,sc7180-lpass-cpu
       - qcom,sc7280-lpass-cpu
 
@@ -34,7 +35,7 @@ properties:
     maxItems: 6
 
   clocks:
-    minItems: 3
+    minItems: 2
     maxItems: 10
 
   clock-names:
@@ -129,6 +130,21 @@ allOf:
         clock-names:
           items:
             - const: ahbix-clk
+            - const: mi2s-osr-clk
+            - const: mi2s-bit-clk
+
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,apq8064-lpass-cpu
+
+    then:
+      properties:
+        clocks:
+          maxItems: 2
+        clock-names:
+          items:
             - const: mi2s-osr-clk
             - const: mi2s-bit-clk
 

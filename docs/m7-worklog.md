@@ -2229,3 +2229,62 @@ Open: the estimate reads the loaded terminal voltage, not the OCV; the charger
 state machine (CHG_CNTRL registers, termination, temperature limits) is still
 HBOOT's; CHG_TEMP (609 °C) and MUXOFF (125 °C) lack the right scaling, while
 batt_therm reads a plausible 26 °C but is not yet wired to the fuel gauge.
+
+### 2026-12-10: Battery temperature, motion sensors and the speakers
+
+Battery temperature. `gab_read_channel()` multiplied every processed value by
+1000, right for millivolts but 10000 times too large for the temperature,
+which IIO gives in millicelsius and the power supply class wants in tenths of
+a degree (`c74dd12fa`, in the same form as the fix in mainline master). The
+fuel gauge now reads batt_therm, XOADC channel 8, and picks the OCV table for
+the cell temperature instead of a fixed 25 °C (`762f66f6e`).
+
+Motion sensors. Chip ids read over i2c on GSBI2: BMA250E accelerometer at
+0x18 (0xf9), AK8963 magnetometer at 0x0d (0x48), L3GD20-compatible gyro at
+0x68 (0xd4), HTC's `gy_type 2` set. The accelerometer interrupt is
+G_SENSOR_INT, MSM GPIO 65 (`c5d518abc`). Only the gyro carries a mount
+matrix, from HTC's platform data (axis_map 1 0 2, negate_z); accelerometer
+and magnetometer stay identity until a bench measurement in known poses
+(lying flat reads z ≈ -126 raw). iio-sensor-proxy needs polkitd for its
+claims (`02ca174de`).
+
+Speakers. The two TFA9887 amplifiers sit on GSBI1 (AUD_I2C), which mainline
+had off; enabling it moves the bus numbers: i2c-0 is now GSBI1, i2c-1 the
+sensors, i2c-2 the touch controller (`8b2b98739`). Both amplifiers answer at
+0x34 and 0x35 with revision 0x12, the TFA9895 value, and NXP's tfa9887 init
+writes the TFA9895 sequence, so `tfa989x` takes the new compatible with the
+TFA9895 data (`91d70aa3f`, `3f440c583`). They run with the DSP bypassed: no
+speaker protection, so test tones stay at a few percent of full scale.
+
+The application processor drives the LPASS MI2S port itself, without the
+ADSP. The LPAIF block matches IPQ806x except for the I2S control words, which
+start at 0x0004 in the order codec speaker, codec mic, MI2S, secondary
+speaker, secondary mic (HTC's `audio_dma_msm8k.h`, and five identical reset
+values at 0x04..0x14 on the bench). MI2S is therefore the word at 0x000c, and
+DMACTL AUDIO_INTF 4 selects it. New driver `lpass-apq8064` with only that port
+(`7282fd2ad`, `3e03d9b27`), the controller node (`3e2de7f9e`), MI2S on GPIO
+27, 28 and 32 (GPIO 31 also muxes to MI2S but is the panel reset here).
+
+Two bugs on the way:
+
+- 2 s of 48 kHz audio took 5.9 s. The LCC rate-gates the MI2S OSR source and
+  lpass-cpu enables the OSR clock in startup, so the card's later set_sysclk
+  cannot change it; it stayed at the 512 kHz reset rate. The devicetree now
+  assigns 12.288 MHz (`c1e05d639`), and the DAI offers only 32, 48 and 96 kHz
+  at 16 or 32 bits, which the bit divider (1..16) reaches from there
+  (`f1bc4a41b`). After the fix: OSR 12.288 MHz, bit clock 1.536 MHz, 2.23 s.
+- simple-audio-card bound only the first codec of a `sound-dai` list, so the
+  TFA9887L at 0x35 stayed off. The card is now an audio-graph-card2 with one
+  MI2S link fanning out to both amplifiers (`b8db14c79` skips the graph port
+  in lpass-cpu's DAI parsing; `e3801248c`). Mixer: `Speaker Left Amp Input`
+  and `Speaker Right Amp Input`; the right one must be set to `Right`.
+
+Bench result on `7.1.0-ge3801248c2fc`: 440 Hz left, 660 Hz right, audible from
+both speakers. `snd_soc_lpass_apq8064` is still blacklisted in the netroot
+(`/etc/modprobe.d/m7-audio.conf`) and loaded by hand.
+
+Open: two boots after `8b2b98739` fell into QDL after ~18 minutes idle
+(00:17→00:36 and 01:09→01:28); older kernels ran past 80 minutes. A cold start
+clears pstore, so the next run captures `dmesg -w` over SSH on the host. No
+UCM profile yet, no volume control besides the PCM data, WCD9310 (earpiece,
+headset, mics) untouched.

@@ -489,6 +489,13 @@ class NetrootIconTest(unittest.TestCase):
         rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
         self.assertIn(" polkitd ", rootfs)
 
+    def test_logind_never_suspends(self):
+        # With polkitd the session may suspend; gsd-power did after 15 idle
+        # minutes and the phone fell into QDL.
+        rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
+        self.assertIn("'[Sleep]' 'AllowSuspend=no'", rootfs)
+        self.assertIn("/etc/systemd/sleep.conf.d/m7-no-suspend.conf", rootfs)
+
 
 class NetrootCheckTest(unittest.TestCase):
     def test_check_uses_the_same_defaults_as_the_export(self):

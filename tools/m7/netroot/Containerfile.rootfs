@@ -137,6 +137,15 @@ RUN useradd -m -u 1000 -G video,render,input,audio -s /bin/bash m7 \
  && systemctl enable phosh.service \
  && systemctl set-default graphical.target
 
+# Suspend ends in QDL on this port, and only a cold start by hand gets the
+# phone back. Once polkitd let the session suspend, gsd-power did so after
+# its 15 minute idle timeout and every boot died after ~18 minutes
+# (2026-12-10). Without suspend logind reports CanSuspend "na" and nobody asks.
+RUN mkdir -p /etc/systemd/sleep.conf.d \
+ && printf '%s\n' '[Sleep]' 'AllowSuspend=no' 'AllowHibernation=no' \
+      'AllowSuspendThenHibernate=no' 'AllowHybridSleep=no' \
+      > /etc/systemd/sleep.conf.d/m7-no-suspend.conf
+
 # The eMMC runs in PIO mode on a 1-bit bus under mainline and reports read
 # errors at boot. udev's blkid scan of its ~40 partitions then hangs in
 # mmc_blk_rw_wait and hung_task_panic resets the phone after ~240 s (probe

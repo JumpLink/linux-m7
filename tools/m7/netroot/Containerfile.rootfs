@@ -21,7 +21,7 @@ RUN apt-get update -qq \
       pipewire wireplumber \
       fonts-dejavu-core adwaita-icon-theme librsvg2-common xkb-data \
       gnome-themes-extra \
-      alsa-utils \
+      alsa-utils alsa-ucm-conf \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # freedreno needs the Adreno 320 microcode. Debian ships it in
@@ -136,6 +136,22 @@ RUN useradd -m -u 1000 -G video,render,input,audio -s /bin/bash m7 \
  && /usr/lib/arm-linux-gnueabihf/glib-2.0/glib-compile-schemas /usr/share/glib-2.0/schemas \
  && systemctl enable phosh.service \
  && systemctl set-default graphical.target
+
+# The speaker card (LPASS MI2S, two TFA9887 with the DSP bypassed) needs the
+# right amplifier on the right I2S slot; both reset to the left one. The UCM
+# profile sets that, and PipeWire builds its "Speaker" sink from it.
+RUN u=/usr/share/alsa/ucm2 \
+ && mkdir -p "$u/conf.d/HTC_One_M7" "$u/HTC/m7" \
+ && printf '%s\n' 'Syntax 3' '' 'SectionUseCase."HiFi" {' \
+      '	File "/HTC/m7/HiFi.conf"' '	Comment "Speaker playback"' '}' \
+      > "$u/conf.d/HTC_One_M7/HTC One M7.conf" \
+ && printf '%s\n' 'SectionVerb {' '	EnableSequence [' \
+      "		cset \"name='Speaker Left Amp Input' Left\"" \
+      "		cset \"name='Speaker Right Amp Input' Right\"" \
+      '	]' '' '	Value {' '		TQ "HiFi"' '	}' '}' '' \
+      'SectionDevice."Speaker" {' '	Comment "Speaker"' '' '	Value {' \
+      '		PlaybackPriority 100' '		PlaybackPCM "hw:${CardId},0"' '	}' '}' \
+      > "$u/HTC/m7/HiFi.conf"
 
 # Suspend ends in QDL on this port, and only a cold start by hand gets the
 # phone back. Once polkitd let the session suspend, gsd-power did so after

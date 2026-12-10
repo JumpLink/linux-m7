@@ -489,6 +489,13 @@ class NetrootIconTest(unittest.TestCase):
         rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
         self.assertIn(" polkitd ", rootfs)
 
+    def test_ucm_puts_the_right_amplifier_on_the_right_slot(self):
+        # Both TFA9887 start on the left I2S slot; the bench heard one tone.
+        rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
+        self.assertIn(" alsa-ucm-conf ", rootfs)
+        self.assertIn('"$u/conf.d/HTC_One_M7/HTC One M7.conf"', rootfs)
+        self.assertIn("cset \\\"name='Speaker Right Amp Input' Right\\\"", rootfs)
+
     def test_logind_never_suspends(self):
         # With polkitd the session may suspend; gsd-power did after 15 idle
         # minutes and the phone fell into QDL.

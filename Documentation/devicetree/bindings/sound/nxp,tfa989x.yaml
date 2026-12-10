@@ -29,6 +29,10 @@ properties:
   rcv-gpios:
     description: optional GPIO to be asserted when receiver mode is enabled.
 
+  port:
+    $ref: audio-graph-port.yaml#
+    unevaluatedProperties: false
+
   sound-name-prefix: true
 
   vddd-supply:

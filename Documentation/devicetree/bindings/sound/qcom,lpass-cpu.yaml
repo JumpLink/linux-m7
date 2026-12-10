@@ -78,6 +78,10 @@ properties:
   '#size-cells':
     const: 0
 
+  port:
+    $ref: audio-graph-port.yaml#
+    unevaluatedProperties: false
+
 patternProperties:
   "^dai-link@[0-9a-f]+$":
     type: object

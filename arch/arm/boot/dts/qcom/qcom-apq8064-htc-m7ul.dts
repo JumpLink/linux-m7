@@ -4,7 +4,6 @@
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/mfd/qcom-rpm.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
-#include <dt-bindings/sound/qcom,lpass.h>
 #include <dt-bindings/thermal/thermal.h>
 
 #include "qcom-apq8064-v2.0.dtsi"
@@ -25,19 +24,41 @@
 	 * is no speaker protection and no hardware volume control.
 	 */
 	sound {
-		compatible = "simple-audio-card";
-		simple-audio-card,name = "HTC One M7";
-		simple-audio-card,format = "i2s";
-		simple-audio-card,mclk-fs = <256>;
-		simple-audio-card,bitclock-master = <&mi2s_cpu>;
-		simple-audio-card,frame-master = <&mi2s_cpu>;
+		compatible = "audio-graph-card2";
+		label = "HTC One M7";
+		links = <&mi2s_port>;
 
-		mi2s_cpu: simple-audio-card,cpu {
-			sound-dai = <&lpass_cpu MI2S_PRIMARY>;
-		};
+		/* MI2S feeds both amplifiers, one I2S slot each */
+		multi {
+			#address-cells = <1>;
+			#size-cells = <0>;
 
-		simple-audio-card,codec {
-			sound-dai = <&speaker_amp_left>, <&speaker_amp_right>;
+			ports@0 {
+				reg = <0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+					speakers_mi2s_ep: endpoint {
+						remote-endpoint = <&mi2s_ep>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+					speakers_left_ep: endpoint {
+						remote-endpoint = <&speaker_amp_left_ep>;
+					};
+				};
+
+				port@2 {
+					reg = <2>;
+					speakers_right_ep: endpoint {
+						remote-endpoint = <&speaker_amp_right_ep>;
+					};
+				};
+			};
 		};
 	};
 
@@ -424,6 +445,16 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&mi2s_rx_pins>;
 	status = "okay";
+
+	mi2s_port: port {
+		format = "i2s";
+		bitclock-master;
+		frame-master;
+
+		mi2s_ep: endpoint {
+			remote-endpoint = <&speakers_mi2s_ep>;
+		};
+	};
 };
 
 &gsbi1 {
@@ -440,16 +471,28 @@
 	speaker_amp_left: audio-codec@34 {
 		compatible = "nxp,tfa9887";
 		reg = <0x34>;
-		sound-name-prefix = "Left";
+		sound-name-prefix = "Speaker Left";
 		#sound-dai-cells = <0>;
+
+		port {
+			speaker_amp_left_ep: endpoint {
+				remote-endpoint = <&speakers_left_ep>;
+			};
+		};
 	};
 
 	/* HTC's TFA9887L takes the right I2S slot */
 	speaker_amp_right: audio-codec@35 {
 		compatible = "nxp,tfa9887";
 		reg = <0x35>;
-		sound-name-prefix = "Right";
+		sound-name-prefix = "Speaker Right";
 		#sound-dai-cells = <0>;
+
+		port {
+			speaker_amp_right_ep: endpoint {
+				remote-endpoint = <&speakers_right_ep>;
+			};
+		};
 	};
 };
 

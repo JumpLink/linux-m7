@@ -12,6 +12,11 @@
  *
  * Without the ADSP the application processor drives the MI2S port itself,
  * which is enough for amplifiers that need no codec on the SLIMbus side.
+ *
+ * The LCC rate-gates the MI2S OSR source, and lpass-cpu enables the OSR
+ * clock before hw_params, so the OSR keeps the rate the devicetree assigns
+ * (12.288 MHz). The bit clock divider (1..16) reaches 32, 48 and 96 kHz
+ * from there at 16 and 32 bits per slot, but not 24 bits or lower rates.
  */
 
 #include <linux/device.h>
@@ -38,14 +43,11 @@ static struct snd_soc_dai_driver apq8064_lpass_cpu_dai_driver = {
 	.playback = {
 		.stream_name	= "lpass-cpu-playback",
 		.formats	= SNDRV_PCM_FMTBIT_S16 |
-					SNDRV_PCM_FMTBIT_S24 |
 					SNDRV_PCM_FMTBIT_S32,
-		.rates		= SNDRV_PCM_RATE_8000 |
-					SNDRV_PCM_RATE_16000 |
-					SNDRV_PCM_RATE_32000 |
+		.rates		= SNDRV_PCM_RATE_32000 |
 					SNDRV_PCM_RATE_48000 |
 					SNDRV_PCM_RATE_96000,
-		.rate_min	= 8000,
+		.rate_min	= 32000,
 		.rate_max	= 96000,
 		.channels_min	= 1,
 		.channels_max	= 8,

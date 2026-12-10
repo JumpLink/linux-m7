@@ -766,6 +766,9 @@
 				 <&lcc MI2S_BIT_CLK>;
 			clock-names = "mi2s-osr-clk",
 				      "mi2s-bit-clk";
+			/* rate-gated in the LCC: fixed before the DAI enables it */
+			assigned-clocks = <&lcc MI2S_OSR_SRC>;
+			assigned-clock-rates = <12288000>;
 			#sound-dai-cells = <1>;
 			status = "disabled";
 		};

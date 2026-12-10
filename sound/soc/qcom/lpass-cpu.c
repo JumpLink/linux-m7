@@ -1057,6 +1057,10 @@ static void of_lpass_cpu_parse_dai_data(struct device *dev,
 	}
 
 	for_each_child_of_node(dev->of_node, node) {
+		/* Graph ports link the DAI to a card, they describe no DAI */
+		if (of_node_name_eq(node, "port") || of_node_name_eq(node, "ports"))
+			continue;
+
 		ret = of_property_read_u32(node, "reg", &id);
 		if (ret || id < 0) {
 			dev_err(dev, "valid dai id not found: %d\n", ret);

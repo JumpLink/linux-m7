@@ -244,6 +244,16 @@ class MsmIommuOwnershipTest(unittest.TestCase):
         self.assertIn("return handled;", handler)
         self.assertNotIn("return 0;", handler)
 
+    def test_a_context_fault_clears_every_bit_it_raised(self):
+        # 2026-12-11: a GPU fault with only FSR.SL (bit 16) set survived the
+        # fixed 0x4000000F clear, the level interrupt fired ~53000 times a
+        # second, and the USB network starved until the NFS root timed out.
+        handler = function_body(
+            MSM_IOMMU_CORE.read_text(), r"irqreturn_t msm_iommu_fault_handler"
+        )
+        self.assertIn("SET_FSR(iommu->base, i, fsr);", handler)
+        self.assertNotIn("0x4000000F", handler)
+
     def test_page_tables_are_mapped_for_the_iommu_itself(self):
         # Probe 153: the GPU bind mapped a GEM object through MDP4's ARM DMA
         # ops into an msm_iommu domain; allocating a table under pgtlock then

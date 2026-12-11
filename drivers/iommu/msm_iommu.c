@@ -759,7 +759,12 @@ irqreturn_t msm_iommu_fault_handler(int irq, void *dev_id)
 					"Unexpected IOMMU page fault in context %d\n", i);
 				print_ctx_regs(iommu->base, i);
 			}
-			SET_FSR(iommu->base, i, 0x4000000F);
+			/*
+			 * FSR is write-1-to-clear. Clear exactly the bits that
+			 * were read: a fault bit left set (SL, TLBMF, ...) keeps
+			 * the level interrupt asserted and storms the CPU.
+			 */
+			SET_FSR(iommu->base, i, fsr);
 			/*
 			 * Contexts stall on a fault (CFCFG); a stalled
 			 * transaction waits for RESUME, so terminate it or the

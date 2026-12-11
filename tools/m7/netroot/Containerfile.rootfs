@@ -1,7 +1,9 @@
 # ARMHF Debian rootfs for the HTC One M7 (m7ul), served to the phone over
 # NFSv3 on the USB NCM link. The image is exported verbatim with
 # `podman export`, so whatever systemd/udev/phosh needs must be baked in here.
-FROM docker.io/arm32v7/debian:trixie
+# DEBIAN_SUITE=sid gives the base Atoll's GNOME 51 packages need.
+ARG DEBIAN_SUITE=trixie
+FROM docker.io/arm32v7/debian:${DEBIAN_SUITE}
 
 ENV DEBIAN_FRONTEND=noninteractive
 

@@ -518,6 +518,15 @@ class NetrootIconTest(unittest.TestCase):
         rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
         self.assertIn("'[Journal]' 'SystemMaxUse=64M'", rootfs)
 
+    def test_the_debian_suite_is_a_build_argument(self):
+        # Atoll needs GNOME 51 from sid; the bench image stays on trixie
+        # unless the build asks for another suite.
+        rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
+        first = rootfs.index("\nARG DEBIAN_SUITE=trixie\n")
+        self.assertLess(first, rootfs.index("\nFROM "))
+        self.assertIn("\nFROM docker.io/arm32v7/debian:${DEBIAN_SUITE}\n", rootfs)
+        self.assertNotIn("debian:trixie", rootfs)
+
     def test_logind_never_suspends(self):
         # With polkitd the session may suspend; gsd-power did after 15 idle
         # minutes and the phone fell into QDL.

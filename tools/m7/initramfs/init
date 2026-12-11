@@ -167,10 +167,14 @@ netroot_probe() {
 	# abandoned experiment, it exec'd itself in a loop, and the watchdog reset
 	# the phone after ~100 s. So ask systemd for its version here, and refuse
 	# the handover unless it answers like systemd. Nothing is written into the
-	# export; the answer stays in the initramfs.
+	# export; the answer stays in the initramfs. systemd 263 (sid) reads its
+	# drop-ins through /proc/self/fd and fails --version with ENOSYS without
+	# /proc, so /proc is there for the question and gone before the handover.
+	mount -t proc proc /newroot/proc 2>/dev/null
 	timeout 20 chroot /newroot /lib/systemd/systemd --version \
 		> /tmp/m7-init-version.txt 2>&1
 	chroot_rc=$?
+	umount /newroot/proc 2>/dev/null
 	echo "M7_NETROOT_CHROOT=$chroot_rc"
 	echo "M7_NETROOT_SYSTEMD=$(head -n 1 /tmp/m7-init-version.txt 2>/dev/null)"
 	if [ "$chroot_rc" != 0 ] ||

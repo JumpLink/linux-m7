@@ -99,6 +99,20 @@ class NetrootProbeTest(unittest.TestCase):
         self.assertLess(guard, okay)
         self.assertLess(okay, switch)
 
+    def test_systemd_is_asked_with_proc_mounted(self):
+        # systemd 263 (Debian sid) reads its drop-ins through /proc/self/fd
+        # and answers --version with "Function not implemented" without
+        # /proc, so the probe refused a good sid root. /proc is mounted for
+        # the question alone and is gone again before the handover.
+        probe = function("netroot_probe() {")
+        mount = probe.index("mount -t proc proc /newroot/proc")
+        ask = probe.index("timeout 20 chroot /newroot /lib/systemd/systemd --version")
+        umount = probe.index("umount /newroot/proc")
+        guard = probe.index("if [ \"$chroot_rc\" != 0 ] ||")
+        self.assertLess(mount, ask)
+        self.assertLess(ask, umount)
+        self.assertLess(umount, guard)
+
     def test_probe_is_inert_without_the_marker(self):
         self.assertIn("[ -e /m7-netroot ] || return 0", INIT)
 

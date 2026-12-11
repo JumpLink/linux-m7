@@ -2314,3 +2314,32 @@ replaces `phosh.service`. Stock GNOME Shell has no phone layout, but it
 measures the base cost of gjs and mutter: `gnome-shell` takes 129 MB PSS,
 phoc and phosh together 154 MB; 1.58 GB of 1.94 GB stay available. Memory
 does not stop a port. Frame rates are not measured yet.
+
+A first frame-rate run under GNOME Shell cut the USB network after a few
+minutes; the phone kept running but its NFS root timed out. The SysRq crash
+that followed left the cause in pstore: from about 480 s the GPU IOMMU
+(`7c00000.iommu`) interrupted ~53000 times a second. The fault had set only
+`FSR.SL`, and the handler cleared FSR with the fixed mask `0x4000000F`, so the
+bit stayed set and the level interrupt fired again at once. FSR is
+write-1-to-clear; the handler now writes back what it read (`603c39295`).
+
+With that kernel the same run completes and the network stays up.
+`weston-simple-egl -f`, 16 s each:
+
+| Compositor | fps | CPU busy | IOMMU IRQs |
+|---|---|---|---|
+| Phosh (phoc) | 19 | 48 % | 24743 |
+| GNOME Shell 48.7 | 23 | 13 % | 0 |
+| GNOME Shell, animations off | 28 | 19 % | 135868 |
+
+GNOME Shell's start added 100654 IOMMU interrupts. The faults are real GPU
+translation faults (`FSR = 4001000e [TF AFF APF SL SS]`, spread addresses such
+as `030a7000` and `07f20a40`), seen under both compositors, so they belong to
+the GPU path, not to GNOME. They are bursts now, not a storm; their cause is
+open, and the low frame rate of a trivial client is common to both
+compositors too.
+
+Result for Atoll: GNOME Shell costs less memory than phoc and phosh together
+(129 MB PSS against 154 MB) and renders no slower. Porting Atoll as is fits;
+a lite mode (animations and blur off) remains a per-device override, not a
+precondition.

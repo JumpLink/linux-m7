@@ -553,6 +553,10 @@ class NetrootIconTest(unittest.TestCase):
         # ModemManager's typelib the shell's quick settings never came up.
         self.assertRegex(installed, r"(?<![\w-])gir1\.2-modemmanager-1\.0(?![\w-])")
         self.assertIn("systemctl disable phosh.service", atoll)
+        # The exported root has no machine-id, so its first boot applies the
+        # presets, and Debian's enable everything: phosh.service came back,
+        # took the panel and GDM's Atoll session ended. A preset keeps it off.
+        self.assertIn("'disable phosh.service' > /etc/systemd/system-preset/10-m7-atoll.preset", atoll)
 
     def test_gdm_logs_m7_into_atoll(self):
         # Atoll starts on GNOME's lock screen and holds the stage hidden until

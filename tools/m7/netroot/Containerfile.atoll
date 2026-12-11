@@ -42,4 +42,6 @@ RUN sed -i -E \
  && printf '%s\n' '[User]' 'Session=atoll' > /var/lib/AccountsService/users/m7 \
  && chmod 600 /var/lib/AccountsService/users/m7 \
  && systemctl disable phosh.service \
+ && mkdir -p /etc/systemd/system-preset \
+ && printf '%s\n' 'disable phosh.service' > /etc/systemd/system-preset/10-m7-atoll.preset \
  && systemctl enable gdm.service

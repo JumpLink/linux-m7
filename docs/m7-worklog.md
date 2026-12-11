@@ -2353,3 +2353,33 @@ chrooted process (`current_chrooted()`). `m7-chroot-exec` now moves the NFS
 mount onto `/` before the chroot, as util-linux `switch_root` does, and falls
 back to the plain chroot if the move fails (`da421459d`). On the device:
 `unshare -Ur id` works as root and as `m7`, and `bwrap --unshare-user` runs.
+
+### 2026-12-11: The panel goes dark, and Atoll for armhf
+
+The panel went black about 97 s after a boot although nothing had crashed:
+phoc had switched DSI-1 off (DPMS). What asked for it is still open; the
+session's settings had `idle-delay 0`, but `sleep-inactive-*-type` and
+`power-button-action` were still `suspend`. Setting `PowerSaveMode` to 0
+through `org.gnome.Mutter.DisplayConfig` over D-Bus turned the panel on again
+without errors, and DPMS reads `On`. Whether the panel shows the UI after such
+a wake has not been seen on the device yet; earlier wakes had logged
+`ENTER_SLEEP_MODE failed: -110`, `frame still in flight at stop` and
+`vblank time out`.
+
+Atoll runs on the phones as GNOME Shell Mobile 51 on Debian sid, built for
+arm64 only. For the M7 it needs armhf, built on this PC under qemu-user:
+
+- VibeOS's build chroot and packaging take the architecture from the chroot
+  (`build-chroot.sh ARCH=armhf`, `build-mobile-deb.sh`). mutter-mobile and
+  gnome-shell-mobile 51.1.mobile.22 build for armhf in 9 minutes with 16 jobs,
+  all patches applying.
+- Atoll's `atoll/mobile-shell/build.sh` already reads the architecture from
+  its container: `atoll-mobile-shell_51.2.mobile.8-0+atoll4_armhf.deb` came out
+  of an armhf `debian:sid` container unchanged, in 22 minutes.
+- VibeOS's own source package could not be built at all on armhf: Vibe links
+  llama.cpp, and Debian builds `libllama-dev` for the 64-bit architectures
+  alone. Vibe is now built only where llama.cpp is.
+
+The changes to VibeOS go to its maintainer as one pull request. Here,
+`Containerfile.rootfs` takes the Debian suite as a build argument
+(`DEBIAN_SUITE=sid` for Atoll's GNOME 51; the bench image stays on trixie).

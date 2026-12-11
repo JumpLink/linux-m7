@@ -2410,6 +2410,12 @@ Three things stood between the image and a usable session:
   stays hidden", and the panel stayed black. Atoll starts on GNOME's lock
   screen, which exists only with GDM. The layer now logs m7 in as the phones
   do: GDM's automatic login, and `Session=atoll` in AccountsService.
+- A volume populated fresh from the image has no machine-id, so systemd
+  applies the presets on its first boot, and Debian's enable every unit:
+  `phosh.service` came back, took the panel, and GDM's Atoll session ended
+  after 35 s. A preset in the layer (`10-m7-atoll.preset`) keeps it off; with
+  it, a first boot ("Applying preset policy") left Phosh inactive and Atoll on
+  seat0.
 
 With that, GDM is active, m7 has a session on seat0, DSI-1 reads `On`, and
 the maintainer used Atoll on the panel by touch: usable, if somewhat slow. The

@@ -364,7 +364,7 @@ manifest = {
         "codename": "m7ul",
         "soc": "qcom,apq8064",
     },
-    "source": {"repository": "JumpLink/linux-m7", "commit": commit, "dirty": dirty},
+    "source": {"repository": "atoll-os/linux-m7", "commit": commit, "dirty": dirty},
     "kernel": {
         "release": release,
         "config_sha256": digest(build / ".config"),

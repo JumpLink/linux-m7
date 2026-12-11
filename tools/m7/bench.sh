@@ -203,7 +203,7 @@ manifest = {
     "started_utc": started,
     "ended_utc": ended,
     "elapsed_seconds": int(elapsed),
-    "source": {"repository": "JumpLink/linux-m7", "commit": commit, "dirty": dirty},
+    "source": {"repository": "atoll-os/linux-m7", "commit": commit, "dirty": dirty},
     "boot": {
         "method": "fastboot flash" if method == "flash" else "fastboot boot",
         "partition": partition or None,

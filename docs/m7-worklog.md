@@ -2343,3 +2343,13 @@ Result for Atoll: GNOME Shell costs less memory than phoc and phosh together
 (129 MB PSS against 154 MB) and renders no slower. Porting Atoll as is fits;
 a lite mode (animations and blur off) remains a per-device override, not a
 precondition.
+
+Desktop prerequisites. `m7_defconfig` now enables `NAMESPACES`, `USER_NS` and
+`TMPFS_POSIX_ACL` (`f28a55b11`); `CONFIG_EXPERT` had left namespaces off. With
+that kernel the ACLs work (`/dev/dri/renderD128` carries `user:m7:rw-`), but
+`unshare -U` still failed with `EPERM`, even for root: the netroot handover
+only chrooted into `/newroot`, and the kernel refuses user namespaces to a
+chrooted process (`current_chrooted()`). `m7-chroot-exec` now moves the NFS
+mount onto `/` before the chroot, as util-linux `switch_root` does, and falls
+back to the plain chroot if the move fails (`da421459d`). On the device:
+`unshare -Ur id` works as root and as `m7`, and `bwrap --unshare-user` runs.

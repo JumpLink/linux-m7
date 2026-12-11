@@ -830,10 +830,16 @@
 	};
 };
 
+/*
+ * The eMMC host is not ready: the 8- and 4-bit bus switches fail, PIO reads
+ * hang, and its DMA path oopses (PC 0x1000 in mmci_dmae_start, a NULL write
+ * in vchan_tx_submit). Any blkid read of the eMMC then resets the phone in a
+ * loop. The network root does not need it, so keep it off until it works.
+ */
 &sdcc1 {
 	vmmc-supply = <&pm8921_l5>;
 	vqmmc-supply = <&pm8921_s4>;
-	status = "okay";
+	status = "disabled";
 };
 
 &sdcc3 {

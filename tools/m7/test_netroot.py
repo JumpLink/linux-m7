@@ -165,6 +165,23 @@ class NetrootProbeTest(unittest.TestCase):
         self.assertNotIn("init.real", INIT)
         self.assertNotIn("> /newroot/sbin/init", INIT)
 
+    def test_the_helper_moves_the_new_root_onto_slash(self):
+        # 2026-12-11: a bare chroot leaves every process "chrooted", and the
+        # kernel refuses user namespaces there (current_chrooted() in
+        # kernel/user_namespace.c), so bubblewrap failed even for root. Move
+        # the mount onto / first, as util-linux switch_root does; a failed
+        # move falls back to the plain chroot rather than stopping the boot.
+        helper = (ROOT / "tools/m7/chroot_exec.c").read_text()
+        run = helper[helper.index("void run(unsigned long *stack)\n{"):]
+        self.assertIn("#define NR_MOUNT\t21", helper)
+        self.assertIn("#define MS_MOVE\t\t8192", helper)
+        chdir_new = run.index("syscall1(NR_CHDIR, (long)argv[1])")
+        move = run.index('syscall5(NR_MOUNT, (long)".", (long)"/", 0, MS_MOVE, 0)')
+        chroot_dot = run.index('syscall1(NR_CHROOT, (long)".")')
+        self.assertLess(chdir_new, move)
+        self.assertLess(move, chroot_dot)
+        self.assertIn("NR_CHROOT, (long)argv[1]", run[move:])
+
     def test_switch_root_is_not_used_at_all(self):
         # This root is /dev/ram0, an initrd ramdisk, and BusyBox's switch_root
         # refuses anything that is not ramfs/tmpfs. Its own documentation says

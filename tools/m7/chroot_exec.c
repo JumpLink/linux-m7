@@ -7,8 +7,9 @@
  * systemd notices that: invoked as "init" while not being PID 1, it switches to
  * telinit compatibility and answers "init: required argument missing."
  * (src/systemctl/systemctl-compat-telinit.c), then exits 1 — the exact failure
- * of probe 142. The handover therefore execs this helper, which does chroot(2),
- * chdir("/") and execve(2) in the same process: the PID never changes and PID 1
+ * of probe 142. The handover therefore execs this helper, which moves the new
+ * root onto /, does chroot(2), chdir("/") and execve(2) in the same process:
+ * the PID never changes and PID 1
  * itself becomes the new init.
  *
  * Freestanding on purpose: the initramfs carries no libc and the kernel's cross
@@ -22,8 +23,10 @@
 #define NR_WRITE	4
 #define NR_EXECVE	11
 #define NR_CHDIR	12
+#define NR_MOUNT	21
 /* ARM EABI numbers from arch/arm/tools/syscall.tbl; 23 there is setuid16. */
 #define NR_CHROOT	61
+#define MS_MOVE		8192
 
 static long syscall1(long number, long a0)
 {
@@ -51,13 +54,29 @@ static long syscall3(long number, long a0, long a1, long a2)
 	return r0;
 }
 
+static long syscall5(long number, long a0, long a1, long a2, long a3, long a4)
+{
+	register long r0 __asm__("r0") = a0;
+	register long r1 __asm__("r1") = a1;
+	register long r2 __asm__("r2") = a2;
+	register long r3 __asm__("r3") = a3;
+	register long r4 __asm__("r4") = a4;
+	register long r7 __asm__("r7") = number;
+
+	__asm__ volatile("svc 0"
+			 : "+r"(r0)
+			 : "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r7)
+			 : "memory", "cc", "ip");
+	return r0;
+}
+
 /*
  * The handover opens fd 8 to /dev/kmsg, and the kernel log is the only channel
  * the pstore keeps. Each write there is one record and /dev/kmsg rate-limits
  * user writes: probe 143 lost the errno of a two-part message that way. So
  * the whole line goes out in one write, to stderr and to fd 8, errors ignored.
  */
-static void fail(const char *what, long ret)
+static void report(const char *what, long ret)
 {
 	char line[128];
 	char digits[12];
@@ -76,6 +95,11 @@ static void fail(const char *what, long ret)
 	line[len++] = '\n';
 	syscall3(NR_WRITE, 2, (long)line, (long)len);
 	syscall3(NR_WRITE, 8, (long)line, (long)len);
+}
+
+static void fail(const char *what, long ret)
+{
+	report(what, ret);
 	syscall1(NR_EXIT, 1);
 	__builtin_unreachable();
 }
@@ -102,7 +126,23 @@ void run(unsigned long *stack)
 	if (argc < 3)
 		fail("usage: m7-chroot-exec <newroot> <newinit> [args...]: -", -22);
 
-	ret = syscall1(NR_CHROOT, (long)argv[1]);
+	/*
+	 * A bare chroot leaves every process "chrooted", and the kernel refuses
+	 * user namespaces there (current_chrooted()), so bubblewrap fails even
+	 * for root. Move the new root onto / first, as util-linux switch_root
+	 * does. A failed move only costs the namespaces: fall back to the plain
+	 * chroot rather than stopping the boot.
+	 */
+	ret = syscall1(NR_CHDIR, (long)argv[1]);
+	if (ret < 0)
+		fail("m7-chroot-exec: chdir to the new root failed: -", ret);
+	ret = syscall5(NR_MOUNT, (long)".", (long)"/", 0, MS_MOVE, 0);
+	if (ret == 0)
+		ret = syscall1(NR_CHROOT, (long)".");
+	else {
+		report("m7-chroot-exec: move to / failed, plain chroot: -", ret);
+		ret = syscall1(NR_CHROOT, (long)argv[1]);
+	}
 	if (ret < 0)
 		fail("m7-chroot-exec: chroot failed: -", ret);
 

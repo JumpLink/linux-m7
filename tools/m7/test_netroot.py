@@ -542,22 +542,33 @@ class NetrootIconTest(unittest.TestCase):
         self.assertNotIn("debian:trixie", rootfs)
 
     def test_the_atoll_layer_replaces_phosh(self):
-        # Atoll on the M7: Atoll's GNOME session on the panel as m7, started
-        # without a display manager, and Phosh no longer competing for DSI-1.
+        # Atoll on the M7: Atoll's GNOME session on the panel as m7, and Phosh
+        # no longer competing for DSI-1.
         atoll = (ROOT / "tools/m7/netroot/Containerfile.atoll").read_text()
         self.assertIn("\nARG BASE=localhost/m7-rootfs:sid\nFROM ${BASE}\n", atoll)
         installed = " ".join(re.findall(r"apt-get install (.*?)&&", atoll, re.S))
         for package in ("atoll-session", "atoll-mobile-shell", "gnome-shell-extension-atoll"):
             self.assertRegex(installed, rf"(?<![\w-]){package}(?![\w-])")
+        # atoll-mobile-shell depends on its ELF libraries alone; without
+        # ModemManager's typelib the shell's quick settings never came up.
+        self.assertRegex(installed, r"(?<![\w-])gir1\.2-modemmanager-1\.0(?![\w-])")
         self.assertIn("systemctl disable phosh.service", atoll)
-        self.assertIn("systemctl enable m7-atoll.service", atoll)
-        unit = re.search(r"m7-atoll\.service.*?> /etc/systemd/system/m7-atoll\.service", atoll, re.S)
-        self.assertIsNotNone(unit)
-        for line in ("'User=m7'", "'PAMName=login'", "'TTYPath=/dev/tty7'",
-                     "'ExecStart=/usr/bin/gnome-session --session=atoll'",
-                     "'Environment=XDG_SESSION_TYPE=wayland'", "'Conflicts=phosh.service'",
-                     "'WantedBy=graphical.target'"):
-            self.assertIn(line, unit.group(0))
+
+    def test_gdm_logs_m7_into_atoll(self):
+        # Atoll starts on GNOME's lock screen and holds the stage hidden until
+        # it is up; GNOME Shell has a lock screen only with GDM on the system
+        # bus. Started without GDM, the panel stayed black ("no lock screen to
+        # start on"). So the M7 logs in as the phones do: GDM's automatic
+        # login, and the user's session in AccountsService.
+        atoll = (ROOT / "tools/m7/netroot/Containerfile.atoll").read_text()
+        installed = " ".join(re.findall(r"apt-get install (.*?)&&", atoll, re.S))
+        self.assertRegex(installed, r"(?<![\w-])gdm3(?![\w-])")
+        self.assertNotIn("m7-atoll.service", atoll)
+        self.assertIn("AutomaticLoginEnable = true", atoll)
+        self.assertIn("AutomaticLogin = m7", atoll)
+        self.assertIn("/var/lib/AccountsService/users/m7", atoll)
+        self.assertIn("'Session=atoll'", atoll)
+        self.assertIn("systemctl enable gdm.service", atoll)
 
     def test_logind_never_suspends(self):
         # With polkitd the session may suspend; gsd-power did after 15 idle

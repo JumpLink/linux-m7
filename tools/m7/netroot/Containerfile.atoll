@@ -3,15 +3,20 @@
 # The build context is a directory of armhf .debs: atoll-mobile-shell
 # (atoll/mobile-shell/build.sh in an armhf debian:sid container) and the
 # VibeOS and Atoll packages (dpkg-buildpackage there). apt takes what the
-# session needs from them and the rest from Debian.
+# session needs from them and the rest from Debian. atoll-mobile-shell
+# depends on its ELF libraries alone, not on the typelibs Debian's
+# gnome-shell brings, so those the shell and VibeOS's modules import are
+# named here: without ModemManager's the quick settings never came up.
 #
 #   podman build --arch arm --variant v7 -t localhost/m7-rootfs:atoll \
 #     -f tools/m7/netroot/Containerfile.atoll DEBDIR
 #
-# The phones start Atoll through GDM's automatic login. The bench has no
-# display manager: m7-atoll.service runs the session as m7 on tty7, as
-# VibeOS's vibeos.service does, and phosh.service is off so only one
-# compositor drives DSI-1.
+# The M7 logs in as the phones do: GDM's automatic login as m7, with
+# atoll as m7's session in AccountsService. Atoll starts on GNOME's lock
+# screen and keeps the stage hidden until it is up, and GNOME Shell has a
+# lock screen only with GDM on the system bus: a session started without
+# GDM left the panel black. phosh.service is off so only one compositor
+# drives DSI-1.
 ARG BASE=localhost/m7-rootfs:sid
 FROM ${BASE}
 
@@ -23,42 +28,18 @@ RUN apt-get update -qq \
  && apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       atoll-session atoll-mobile-shell gnome-shell-extension-atoll \
-      atoll-branding gnome-backgrounds \
+      atoll-branding gnome-backgrounds gdm3 \
+      gir1.2-modemmanager-1.0 gir1.2-gsound-1.0 gir1.2-gstreamer-1.0 \
+      gir1.2-manette-0.2 sound-theme-freedesktop libcanberra-pulse \
  && rm -rf /etc/apt/sources.list.d/atoll-local.list /tmp/atoll-debs /var/lib/apt/lists/*
 
-RUN printf '%s\n' \
-      '[Unit]' \
-      'Description=Atoll session on the M7 panel' \
-      'Conflicts=phosh.service' \
-      'After=systemd-user-sessions.service dbus.socket' \
-      'Wants=dbus.socket' \
-      'ConditionPathExists=/dev/tty0' \
-      '' \
-      '[Service]' \
-      'Environment=XDG_CURRENT_DESKTOP=GNOME' \
-      'Environment=XDG_SESSION_DESKTOP=atoll' \
-      'Environment=XDG_SESSION_TYPE=wayland' \
-      'ExecStart=/usr/bin/gnome-session --session=atoll' \
-      'ExecStartPost=+chvt 7' \
-      'User=m7' \
-      'PAMName=login' \
-      'WorkingDirectory=~' \
-      'TimeoutStartSec=30' \
-      'TimeoutStopSec=10s' \
-      'Restart=always' \
-      'RestartSec=1' \
-      'TTYPath=/dev/tty7' \
-      'TTYReset=yes' \
-      'TTYVHangup=yes' \
-      'TTYVTDisallocate=yes' \
-      'StandardInput=tty-fail' \
-      'StandardOutput=journal' \
-      'StandardError=journal' \
-      'UtmpIdentifier=tty7' \
-      'UtmpMode=user' \
-      '' \
-      '[Install]' \
-      'WantedBy=graphical.target' \
-      > /etc/systemd/system/m7-atoll.service \
+RUN sed -i -E \
+      -e 's/^#? *AutomaticLoginEnable *=.*/AutomaticLoginEnable = true/' \
+      -e 's/^#? *AutomaticLogin *=.*/AutomaticLogin = m7/' /etc/gdm3/daemon.conf \
+ && grep -qx 'AutomaticLoginEnable = true' /etc/gdm3/daemon.conf \
+ && grep -qx 'AutomaticLogin = m7' /etc/gdm3/daemon.conf \
+ && mkdir -p /var/lib/AccountsService/users \
+ && printf '%s\n' '[User]' 'Session=atoll' > /var/lib/AccountsService/users/m7 \
+ && chmod 600 /var/lib/AccountsService/users/m7 \
  && systemctl disable phosh.service \
- && systemctl enable m7-atoll.service
+ && systemctl enable gdm.service

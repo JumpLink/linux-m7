@@ -2288,3 +2288,29 @@ Open: two boots after `8b2b98739` fell into QDL after ~18 minutes idle
 clears pstore, so the next run captures `dmesg -w` over SSH on the host. No
 UCM profile yet, no volume control besides the PCM data, WCD9310 (earpiece,
 headset, mics) untouched.
+
+### 2026-12-11: A boot loop from the eMMC, and GNOME Shell's memory
+
+The phone restarted in a loop after the netroot had let it suspend once
+(the volume still lacked `AllowSuspend=no`, which only the image had). pstore
+held the cause: at 15.8 s `(udev-worker)` read the eMMC through libblkid
+(`force_page_cache_ra` only runs for `POSIX_FADV_RANDOM`, which libblkid
+sets), the read went through the DMA path and wrote to a NULL pointer in
+`vchan_tx_submit`; `panic=5` restarted, and the next boot could do the same.
+In a boot that survived, all 41 block nodes of `mmcblk1` carried
+`UDEV_DISABLE_PERSISTENT_STORAGE_RULES_FLAG`, so the reader is a race, most
+likely rules read over an NFS root that stalled on the nearly full host disk.
+The eMMC host is now off in the M7 devicetree until it gets its own pass
+(`8cd284de0`): the bus-width switches fail, PIO reads hang, and DMA oopses.
+The next boot reached `running` in 22 s; WLAN on `mmc0` is unaffected.
+
+The netroot journal had grown to 1.1 GB and its writes stalled unfsd on the
+busy host disk, so one boot took six minutes to reach Phosh. It is capped at
+64 MB (`e46cc814e`) and the volume was vacuumed.
+
+GNOME Shell for Atoll. Debian trixie's `gnome-shell` 48.7 (armhf) runs on the
+M7 as the compositor, started from a bench-only unit in the volume that
+replaces `phosh.service`. Stock GNOME Shell has no phone layout, but it
+measures the base cost of gjs and mutter: `gnome-shell` takes 129 MB PSS,
+phoc and phosh together 154 MB; 1.58 GB of 1.94 GB stay available. Memory
+does not stop a port. Frame rates are not measured yet.

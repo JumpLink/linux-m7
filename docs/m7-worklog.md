@@ -2383,3 +2383,35 @@ arm64 only. For the M7 it needs armhf, built on this PC under qemu-user:
 The changes to VibeOS go to its maintainer as one pull request. Here,
 `Containerfile.rootfs` takes the Debian suite as a build argument
 (`DEBIAN_SUITE=sid` for Atoll's GNOME 51; the bench image stays on trixie).
+
+### 2026-12-11: Atoll on the panel
+
+`Containerfile.atoll` layers Atoll's session, `atoll-mobile-shell` and the
+VibeOS packages it needs, all built for armhf, on the sid rootfs. The volume
+`m7atoll` was populated from it and given the SSH key, the modules of the
+running kernel, the Wi-Fi and GPU firmware and the audio blacklist from
+`m7root`; `m7root` stays as the Phosh fallback, and the export is switched
+with `M7_ROOTFS_VOLUME=m7atoll export.sh install`.
+
+Three things stood between the image and a usable session:
+
+- The initramfs asks the new root's systemd for its version before the
+  handover. systemd 263 (sid) failed `--version` with "Function not
+  implemented" when /proc was missing, so the probe refused a good root and
+  the phone stayed in the initramfs. With /proc mounted for the question, the
+  same probe printed `systemd 263 (263~rc2-1)` on the device, and the root
+  reached `running` with no failed units.
+- `atoll-mobile-shell` depends on its ELF libraries alone. The typelibs
+  Debian's gnome-shell would bring (ModemManager, GSound, GStreamer, Manette)
+  are now named in the layer; without ModemManager's the quick settings never
+  came up.
+- Started by a unit as m7 on tty7 without a display manager, gnome-shell ran
+  (`--mode=atoll`) but logged "no lock screen to start on (no GDM?): the stage
+  stays hidden", and the panel stayed black. Atoll starts on GNOME's lock
+  screen, which exists only with GDM. The layer now logs m7 in as the phones
+  do: GDM's automatic login, and `Session=atoll` in AccountsService.
+
+With that, GDM is active, m7 has a session on seat0, DSI-1 reads `On`, and
+the maintainer used Atoll on the panel by touch: usable, if somewhat slow. The
+repository moved to the atoll-os organisation the same day, with the
+M7 as one of Atoll's devices.

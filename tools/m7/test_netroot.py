@@ -527,6 +527,24 @@ class NetrootIconTest(unittest.TestCase):
         self.assertIn("\nFROM docker.io/arm32v7/debian:${DEBIAN_SUITE}\n", rootfs)
         self.assertNotIn("debian:trixie", rootfs)
 
+    def test_the_atoll_layer_replaces_phosh(self):
+        # Atoll on the M7: Atoll's GNOME session on the panel as m7, started
+        # without a display manager, and Phosh no longer competing for DSI-1.
+        atoll = (ROOT / "tools/m7/netroot/Containerfile.atoll").read_text()
+        self.assertIn("\nARG BASE=localhost/m7-rootfs:sid\nFROM ${BASE}\n", atoll)
+        installed = " ".join(re.findall(r"apt-get install (.*?)&&", atoll, re.S))
+        for package in ("atoll-session", "atoll-mobile-shell", "gnome-shell-extension-atoll"):
+            self.assertRegex(installed, rf"(?<![\w-]){package}(?![\w-])")
+        self.assertIn("systemctl disable phosh.service", atoll)
+        self.assertIn("systemctl enable m7-atoll.service", atoll)
+        unit = re.search(r"m7-atoll\.service.*?> /etc/systemd/system/m7-atoll\.service", atoll, re.S)
+        self.assertIsNotNone(unit)
+        for line in ("'User=m7'", "'PAMName=login'", "'TTYPath=/dev/tty7'",
+                     "'ExecStart=/usr/bin/gnome-session --session=atoll'",
+                     "'Environment=XDG_SESSION_TYPE=wayland'", "'Conflicts=phosh.service'",
+                     "'WantedBy=graphical.target'"):
+            self.assertIn(line, unit.group(0))
+
     def test_logind_never_suspends(self):
         # With polkitd the session may suspend; gsd-power did after 15 idle
         # minutes and the phone fell into QDL.

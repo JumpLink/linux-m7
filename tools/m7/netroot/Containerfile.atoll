@@ -1,0 +1,64 @@
+# Atoll on the M7: the sid bench rootfs (Containerfile.rootfs with
+# DEBIAN_SUITE=sid) with Atoll's GNOME session on the panel in place of Phosh.
+# The build context is a directory of armhf .debs: atoll-mobile-shell
+# (atoll/mobile-shell/build.sh in an armhf debian:sid container) and the
+# VibeOS and Atoll packages (dpkg-buildpackage there). apt takes what the
+# session needs from them and the rest from Debian.
+#
+#   podman build --arch arm --variant v7 -t localhost/m7-rootfs:atoll \
+#     -f tools/m7/netroot/Containerfile.atoll DEBDIR
+#
+# The phones start Atoll through GDM's automatic login. The bench has no
+# display manager: m7-atoll.service runs the session as m7 on tty7, as
+# VibeOS's vibeos.service does, and phosh.service is off so only one
+# compositor drives DSI-1.
+ARG BASE=localhost/m7-rootfs:sid
+FROM ${BASE}
+
+COPY . /tmp/atoll-debs/
+RUN apt-get update -qq \
+ && apt-get install -y --no-install-recommends apt-utils \
+ && (cd /tmp/atoll-debs && apt-ftparchive packages . > Packages) \
+ && echo 'deb [trusted=yes] file:/tmp/atoll-debs ./' > /etc/apt/sources.list.d/atoll-local.list \
+ && apt-get update -qq \
+ && apt-get install -y --no-install-recommends \
+      atoll-session atoll-mobile-shell gnome-shell-extension-atoll \
+      atoll-branding gnome-backgrounds \
+ && rm -rf /etc/apt/sources.list.d/atoll-local.list /tmp/atoll-debs /var/lib/apt/lists/*
+
+RUN printf '%s\n' \
+      '[Unit]' \
+      'Description=Atoll session on the M7 panel' \
+      'Conflicts=phosh.service' \
+      'After=systemd-user-sessions.service dbus.socket' \
+      'Wants=dbus.socket' \
+      'ConditionPathExists=/dev/tty0' \
+      '' \
+      '[Service]' \
+      'Environment=XDG_CURRENT_DESKTOP=GNOME' \
+      'Environment=XDG_SESSION_DESKTOP=atoll' \
+      'Environment=XDG_SESSION_TYPE=wayland' \
+      'ExecStart=/usr/bin/gnome-session --session=atoll' \
+      'ExecStartPost=+chvt 7' \
+      'User=m7' \
+      'PAMName=login' \
+      'WorkingDirectory=~' \
+      'TimeoutStartSec=30' \
+      'TimeoutStopSec=10s' \
+      'Restart=always' \
+      'RestartSec=1' \
+      'TTYPath=/dev/tty7' \
+      'TTYReset=yes' \
+      'TTYVHangup=yes' \
+      'TTYVTDisallocate=yes' \
+      'StandardInput=tty-fail' \
+      'StandardOutput=journal' \
+      'StandardError=journal' \
+      'UtmpIdentifier=tty7' \
+      'UtmpMode=user' \
+      '' \
+      '[Install]' \
+      'WantedBy=graphical.target' \
+      > /etc/systemd/system/m7-atoll.service \
+ && systemctl disable phosh.service \
+ && systemctl enable m7-atoll.service

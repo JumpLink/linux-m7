@@ -496,6 +496,11 @@ class NetrootIconTest(unittest.TestCase):
         self.assertIn('"$u/conf.d/HTC_One_M7/HTC One M7.conf"', rootfs)
         self.assertIn("cset \\\"name='Speaker Right Amp Input' Right\\\"", rootfs)
 
+    def test_journal_stays_small_on_the_nfs_root(self):
+        # A 1.1 GB journal stalled unfsd and slowed the boot to six minutes.
+        rootfs = (ROOT / "tools/m7/netroot/Containerfile.rootfs").read_text()
+        self.assertIn("'[Journal]' 'SystemMaxUse=64M'", rootfs)
+
     def test_logind_never_suspends(self):
         # With polkitd the session may suspend; gsd-power did after 15 idle
         # minutes and the phone fell into QDL.

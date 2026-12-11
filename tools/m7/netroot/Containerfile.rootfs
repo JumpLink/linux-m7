@@ -153,6 +153,12 @@ RUN u=/usr/share/alsa/ucm2 \
       '		PlaybackPriority 100' '		PlaybackPCM "hw:${CardId},0"' '	}' '}' \
       > "$u/HTC/m7/HiFi.conf"
 
+# The journal lives on the NFS root. At 1.1 GB its writes stalled unfsd on a
+# busy host disk and a boot took six minutes to reach Phosh (2026-12-10).
+RUN mkdir -p /etc/systemd/journald.conf.d \
+ && printf '%s\n' '[Journal]' 'SystemMaxUse=64M' 'RuntimeMaxUse=32M' \
+      > /etc/systemd/journald.conf.d/m7-size.conf
+
 # Suspend ends in QDL on this port, and only a cold start by hand gets the
 # phone back. Once polkitd let the session suspend, gsd-power did so after
 # its 15 minute idle timeout and every boot died after ~18 minutes
